@@ -825,9 +825,41 @@ def main() -> None:
             )
 
     # -----------------------------------------------------------------------
-    # Raw Data Preview Expander
+    # Cross-Channel Correlation Heatmap (Interactive)
     # -----------------------------------------------------------------------
-    with st.expander("Inspect Filtered Telemetry Slice (first 200 rows)"):
+    st.subheader("4. Interactive Cross-Channel Correlation Matrix")
+    if len(valid_selected) < 2:
+        st.info("Select at least 2 telemetry channels in the sidebar to inspect correlations.")
+    else:
+        corr_method = st.radio("Correlation Method", ["pearson", "spearman"], horizontal=True)
+        corr_data = df_slice[valid_selected].apply(pd.to_numeric, errors="coerce")
+        for col_c in list(corr_data.columns):
+            if use_log_flux and col_c.startswith(LOG_FRIENDLY_PREFIXES) and (corr_data[col_c].dropna() > 0).all():
+                corr_data[col_c] = np.log10(np.clip(corr_data[col_c], 1e-12, None))
+        corr_data = corr_data.rename(columns=format_channel)
+        corr_mat = corr_data.corr(method=corr_method).round(2)
+        fig_corr = px.imshow(
+            corr_mat,
+            text_auto=True,
+            color_continuous_scale="RdBu_r",
+            zmin=-1,
+            zmax=1,
+            aspect="auto",
+            title=f"{corr_method.title()} Correlation Matrix ({len(df_slice):,} min window)",
+        )
+        fig_corr.update_layout(
+            height=max(360, 48 * len(valid_selected) + 120),
+            template="plotly_dark",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(15,23,42,0.35)",
+            margin=dict(l=20, r=20, t=55, b=20),
+        )
+        st.plotly_chart(fig_corr, width="stretch", config={"displayModeBar": True})
+
+    # -----------------------------------------------------------------------
+    # Raw Data Preview & CSV Export
+    # -----------------------------------------------------------------------
+    with st.expander("Inspect & Download Filtered Telemetry Slice"):
         display_cols = list(
             dict.fromkeys(
                 valid_selected
@@ -835,6 +867,13 @@ def main() -> None:
             )
         )
         st.dataframe(df_slice[display_cols].head(200), width="stretch")
+        csv_bytes = df_slice[display_cols].to_csv().encode("utf-8")
+        st.download_button(
+            label="Download Filtered Slice (CSV)",
+            data=csv_bytes,
+            file_name="filtered_satellite_telemetry.csv",
+            mime="text/csv",
+        )
 
 
 if __name__ == "__main__":
