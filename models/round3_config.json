@@ -1,0 +1,57 @@
+{
+  "seed": 42,
+  "seq_len": 30,
+  "epochs": 10,
+  "batch_size": 128,
+  "learning_rate": 0.001,
+  "threshold_percentile_val": 97.0,
+  "split_indices": {
+    "train_end": 7054,
+    "val_end": 8566,
+    "total_rows": 10078
+  },
+  "split_ranges_utc": {
+    "train": [
+      "2026-12-12 09:01:00+00:00",
+      "2026-12-17 06:34:00+00:00"
+    ],
+    "val": [
+      "2026-12-17 06:35:00+00:00",
+      "2026-12-18 07:46:00+00:00"
+    ],
+    "test": [
+      "2026-12-18 07:47:00+00:00",
+      "2026-12-19 08:58:00+00:00"
+    ]
+  },
+  "tracks": {
+    "real_goes": [
+      "mag_he_nT",
+      "mag_hp_nT",
+      "mag_hn_nT",
+      "mag_total_nT",
+      "log10_xray_flux_0_05_0_4nm",
+      "log10_xray_flux_0_1_0_8nm",
+      "log10_proton_flux_ge1_mev",
+      "log10_proton_flux_ge10_mev",
+      "log10_proton_flux_ge100_mev",
+      "log10_electron_flux_ge2_mev"
+    ],
+    "housekeeping_sim": [
+      "solar_array_power_w",
+      "battery_voltage_v",
+      "battery_current_a",
+      "battery_soc_pct",
+      "bus_voltage_v",
+      "battery_temp_c",
+      "obc_temp_c",
+      "solar_panel_temp_c",
+      "payload_temp_c",
+      "reaction_wheel_rpm",
+      "gyro_drift_deg_hr",
+      "cpu_load_pct",
+      "memory_usage_pct",
+      "rf_signal_strength_dbm"
+    ]
+  }
+}
