@@ -1,0 +1,255 @@
+{
+  "raw_merged_shape": [
+    10078,
+    26
+  ],
+  "raw_exact_duplicates": 0,
+  "raw_duplicate_timestamps": 0,
+  "raw_invalid_timestamps": 0,
+  "instrument_audits": {
+    "magnetometers": {
+      "exists": true,
+      "rows": 10076,
+      "invalid_timestamps": 0,
+      "exact_duplicate_rows": 0,
+      "key_duplicate_rows": 0,
+      "unique_timestamps": 10076,
+      "expected_cadence_sec": 60.0,
+      "timestamp_gaps": 2,
+      "max_gap_sec": 120.0,
+      "time_start": "2026-12-12 09:01:00+00:00",
+      "time_end": "2026-12-19 08:58:00+00:00"
+    },
+    "xrays": {
+      "exists": true,
+      "rows": 20150,
+      "invalid_timestamps": 0,
+      "exact_duplicate_rows": 0,
+      "key_duplicate_rows": 0,
+      "unique_timestamps": 10075,
+      "expected_cadence_sec": 60.0,
+      "timestamp_gaps": 2,
+      "max_gap_sec": 120.0,
+      "time_start": "2026-12-12 09:01:00+00:00",
+      "time_end": "2026-12-19 08:57:00+00:00"
+    },
+    "integral_protons": {
+      "exists": true,
+      "rows": 16096,
+      "invalid_timestamps": 0,
+      "exact_duplicate_rows": 0,
+      "key_duplicate_rows": 0,
+      "unique_timestamps": 2012,
+      "expected_cadence_sec": 300.0,
+      "timestamp_gaps": 2,
+      "max_gap_sec": 600.0,
+      "time_start": "2026-12-12 09:05:00+00:00",
+      "time_end": "2026-12-19 08:50:00+00:00"
+    },
+    "integral_electrons": {
+      "exists": true,
+      "rows": 2013,
+      "invalid_timestamps": 0,
+      "exact_duplicate_rows": 0,
+      "key_duplicate_rows": 0,
+      "unique_timestamps": 2013,
+      "expected_cadence_sec": 300.0,
+      "timestamp_gaps": 1,
+      "max_gap_sec": 600.0,
+      "time_start": "2026-12-12 09:05:00+00:00",
+      "time_end": "2026-12-19 08:50:00+00:00"
+    }
+  },
+  "invalid_values_replaced": {
+    "xray_flux_0_05_0_4nm": 0,
+    "xray_flux_0_1_0_8nm": 0,
+    "xray_obs_flux_0_05_0_4nm": 0,
+    "xray_obs_flux_0_1_0_8nm": 0,
+    "proton_flux_ge1_mev": 0,
+    "proton_flux_ge5_mev": 0,
+    "proton_flux_ge10_mev": 0,
+    "proton_flux_ge30_mev": 0,
+    "proton_flux_ge50_mev": 0,
+    "proton_flux_ge60_mev": 0,
+    "proton_flux_ge100_mev": 0,
+    "proton_flux_ge500_mev": 0,
+    "electron_flux_ge2_mev": 0,
+    "mag_total_nT_out_of_range": 0
+  },
+  "missing_before_imputation": {
+    "mag_he_nT": {
+      "count": 2,
+      "pct": 0.02
+    },
+    "mag_hp_nT": {
+      "count": 2,
+      "pct": 0.02
+    },
+    "mag_hn_nT": {
+      "count": 2,
+      "pct": 0.02
+    },
+    "mag_total_nT": {
+      "count": 2,
+      "pct": 0.02
+    },
+    "xray_flux_0_05_0_4nm": {
+      "count": 3,
+      "pct": 0.03
+    },
+    "xray_flux_0_1_0_8nm": {
+      "count": 3,
+      "pct": 0.03
+    },
+    "xray_obs_flux_0_05_0_4nm": {
+      "count": 3,
+      "pct": 0.03
+    },
+    "xray_obs_flux_0_1_0_8nm": {
+      "count": 3,
+      "pct": 0.03
+    },
+    "xray_e_corr_0_05_0_4nm": {
+      "count": 3,
+      "pct": 0.03
+    },
+    "xray_e_corr_0_1_0_8nm": {
+      "count": 3,
+      "pct": 0.03
+    },
+    "proton_flux_ge1_mev": {
+      "count": 8066,
+      "pct": 80.036
+    },
+    "proton_flux_ge5_mev": {
+      "count": 8066,
+      "pct": 80.036
+    },
+    "proton_flux_ge10_mev": {
+      "count": 8066,
+      "pct": 80.036
+    },
+    "proton_flux_ge30_mev": {
+      "count": 8066,
+      "pct": 80.036
+    },
+    "proton_flux_ge50_mev": {
+      "count": 8066,
+      "pct": 80.036
+    },
+    "proton_flux_ge60_mev": {
+      "count": 8066,
+      "pct": 80.036
+    },
+    "proton_flux_ge100_mev": {
+      "count": 8066,
+      "pct": 80.036
+    },
+    "proton_flux_ge500_mev": {
+      "count": 8066,
+      "pct": 80.036
+    },
+    "electron_flux_ge2_mev": {
+      "count": 8065,
+      "pct": 80.026
+    }
+  },
+  "missing_after_imputation": {
+    "mag_he_nT": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "mag_hp_nT": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "mag_hn_nT": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "mag_total_nT": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "xray_flux_0_05_0_4nm": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "xray_flux_0_1_0_8nm": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "xray_obs_flux_0_05_0_4nm": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "xray_obs_flux_0_1_0_8nm": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "xray_e_corr_0_05_0_4nm": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "xray_e_corr_0_1_0_8nm": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "proton_flux_ge1_mev": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "proton_flux_ge5_mev": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "proton_flux_ge10_mev": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "proton_flux_ge30_mev": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "proton_flux_ge50_mev": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "proton_flux_ge60_mev": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "proton_flux_ge100_mev": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "proton_flux_ge500_mev": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "electron_flux_ge2_mev": {
+      "count": 0,
+      "pct": 0.0
+    }
+  },
+  "uniform_grid_rows": 10078,
+  "inserted_missing_timestamps": 0,
+  "mag_vector_consistency": {
+    "mean_abs_error_nT": 0.000524,
+    "max_abs_error_nT": 0.063216,
+    "rows_gt_1nT_diff": 0
+  },
+  "cleaned_shape": [
+    10078,
+    29
+  ],
+  "total_remaining_nulls": 0,
+  "featured_shape": [
+    10078,
+    135
+  ],
+  "flare_minutes_labeled": 655,
+  "flare_pct_labeled": 6.5,
+  "arcjet_minutes": 148,
+  "electron_contam_minutes": 8233
+}

@@ -1,0 +1,209 @@
+{
+  "source": "NOAA SWPC GOES Real-Time Satellite Telemetry",
+  "base_url": "https://services.swpc.noaa.gov/json/goes",
+  "satellite_role": "primary",
+  "window": "7-day",
+  "scraped_at_utc": "2026-12-19T09:01:12.678998+00:00",
+  "discovered_feeds": [
+    "differential-alphas-1-day.json",
+    "differential-alphas-3-day.json",
+    "differential-alphas-6-hour.json",
+    "differential-alphas-7-day.json",
+    "differential-electrons-1-day.json",
+    "differential-electrons-3-day.json",
+    "differential-electrons-6-hour.json",
+    "differential-electrons-7-day.json",
+    "differential-protons-1-day.json",
+    "differential-protons-3-day.json",
+    "differential-protons-6-hour.json",
+    "differential-protons-7-day.json",
+    "euvs-1-day.json",
+    "euvs-3-day.json",
+    "euvs-6-hour.json",
+    "euvs-7-day.json",
+    "integral-electron-fluence-7-day.json",
+    "integral-electrons-1-day.json",
+    "integral-electrons-3-day.json",
+    "integral-electrons-6-hour.json",
+    "integral-electrons-7-day.json",
+    "integral-proton-fluence-7-day.json",
+    "integral-protons-1-day.json",
+    "integral-protons-3-day.json",
+    "integral-protons-6-hour.json",
+    "integral-protons-7-day.json",
+    "integral-protons-plot-1-day.json",
+    "integral-protons-plot-3-day.json",
+    "integral-protons-plot-6-hour.json",
+    "integral-protons-plot-7-day.json",
+    "magnetometers-1-day.json",
+    "magnetometers-3-day.json",
+    "magnetometers-6-hour.json",
+    "magnetometers-7-day.json",
+    "suvi-flares-7-day.json",
+    "suvi-flares-latest.json",
+    "xray-background-7-day.json",
+    "xray-flares-7-day.json",
+    "xray-flares-latest.json",
+    "xrays-1-day.json",
+    "xrays-3-day.json",
+    "xrays-6-hour.json",
+    "xrays-7-day.json"
+  ],
+  "telemetry_files": {
+    "magnetometers": {
+      "file": "data/raw/magnetometers.json",
+      "bytes": 1835512,
+      "sha256": "c9e011cc5616ca97da8f313a880fbac1847315458945ed8990f86f3452a08e1a",
+      "records": 10076,
+      "columns": [
+        "time_tag",
+        "satellite",
+        "He",
+        "Hp",
+        "Hn",
+        "total",
+        "arcjet_flag"
+      ],
+      "url": "https://services.swpc.noaa.gov/json/goes/primary/magnetometers-7-day.json",
+      "http_status": 200
+    },
+    "xrays": {
+      "file": "data/raw/xrays.json",
+      "bytes": 4601387,
+      "sha256": "2bf8ef5bf5fafa42b08e61ebadd611fb5d2bcfa851e99092568a15c27e4950b0",
+      "records": 20150,
+      "columns": [
+        "time_tag",
+        "satellite",
+        "flux",
+        "observed_flux",
+        "electron_correction",
+        "electron_contaminaton",
+        "energy"
+      ],
+      "url": "https://services.swpc.noaa.gov/json/goes/primary/xrays-7-day.json",
+      "http_status": 200
+    },
+    "integral_protons": {
+      "file": "data/raw/integral_protons.json",
+      "bytes": 1698343,
+      "sha256": "6afed6f1f517aa94437578130a4c80c3ce28990591c101883c6a82024fb9577f",
+      "records": 16096,
+      "columns": [
+        "time_tag",
+        "satellite",
+        "flux",
+        "energy"
+      ],
+      "url": "https://services.swpc.noaa.gov/json/goes/primary/integral-protons-7-day.json",
+      "http_status": 200
+    },
+    "integral_electrons": {
+      "file": "data/raw/integral_electrons.json",
+      "bytes": 207479,
+      "sha256": "5d7ca5bd0731b7d600932759663d9c9e5efe89ff89d0c23eea857cc1886df1a0",
+      "records": 2013,
+      "columns": [
+        "time_tag",
+        "satellite",
+        "flux",
+        "energy"
+      ],
+      "url": "https://services.swpc.noaa.gov/json/goes/primary/integral-electrons-7-day.json",
+      "http_status": 200
+    }
+  },
+  "metadata_files": {
+    "instrument_sources": {
+      "file": "data/raw/instrument_sources.json",
+      "bytes": 393,
+      "sha256": "3c36cdbd1a6de744bc22febda356a7b704c5028a05c61de5bbe4bd62cb172b35",
+      "records": 1,
+      "columns": [
+        "time_tag",
+        "date",
+        "electrons",
+        "protons",
+        "alphas",
+        "magnetometers",
+        "xrays",
+        "suvi",
+        "euvs"
+      ],
+      "url": "https://services.swpc.noaa.gov/json/goes/instrument-sources.json",
+      "http_status": 200
+    },
+    "satellite_longitudes": {
+      "file": "data/raw/satellite_longitudes.json",
+      "bytes": 307,
+      "sha256": "b0b6a5721735527546e33a7bea8dce33cef0c8b31f2736620c27892228798820",
+      "records": 8,
+      "columns": [
+        "satellite",
+        "longitude"
+      ],
+      "url": "https://services.swpc.noaa.gov/json/goes/satellite-longitudes.json",
+      "http_status": 200
+    }
+  },
+  "event_files": {
+    "xray_flares_7d": {
+      "file": "data/raw/xray_flares_7d.json",
+      "bytes": 11792,
+      "sha256": "d8f1633d72b3170c6ae9003c9b1a879806d0b73af3672cbe32d4ee437f9aa077",
+      "records": 32,
+      "columns": [
+        "time_tag",
+        "begin_time",
+        "begin_class",
+        "max_time",
+        "max_class",
+        "max_xrlong",
+        "max_ratio",
+        "max_ratio_time",
+        "current_int_xrlong",
+        "end_time",
+        "end_class",
+        "satellite"
+      ],
+      "url": "https://services.swpc.noaa.gov/json/goes/primary/xray-flares-7-day.json",
+      "http_status": 200
+    }
+  },
+  "errors": [],
+  "merged_raw_dataset": {
+    "file": "data/raw/goes_telemetry_raw.csv",
+    "rows": 10078,
+    "columns": 25,
+    "column_names": [
+      "mag_satellite",
+      "mag_he_nT",
+      "mag_hp_nT",
+      "mag_hn_nT",
+      "mag_total_nT",
+      "mag_arcjet_flag",
+      "xray_satellite",
+      "xray_flux_0_05_0_4nm",
+      "xray_flux_0_1_0_8nm",
+      "xray_obs_flux_0_05_0_4nm",
+      "xray_obs_flux_0_1_0_8nm",
+      "xray_e_corr_0_05_0_4nm",
+      "xray_e_corr_0_1_0_8nm",
+      "xray_electron_contam",
+      "proton_satellite",
+      "proton_flux_ge100_mev",
+      "proton_flux_ge10_mev",
+      "proton_flux_ge1_mev",
+      "proton_flux_ge30_mev",
+      "proton_flux_ge500_mev",
+      "proton_flux_ge50_mev",
+      "proton_flux_ge5_mev",
+      "proton_flux_ge60_mev",
+      "electron_satellite",
+      "electron_flux_ge2_mev"
+    ],
+    "time_start": "2026-12-12 09:01:00+00:00",
+    "time_end": "2026-12-19 08:58:00+00:00"
+  },
+  "duration_seconds": 19.99
+}

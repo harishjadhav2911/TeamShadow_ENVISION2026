@@ -1,0 +1,48 @@
+{
+  "output_file": "data/processed/goes_plus_housekeeping_telemetry.csv",
+  "base_real_data": "data/processed/goes_telemetry_cleaned.csv",
+  "housekeeping_origin": "simulated_physics_coupled",
+  "disclaimer": "NOAA SWPC GOES public feeds do not publish internal bus housekeeping telemetry. Battery, thermal, sensor, and internal component channels are synthetically simulated and physically coupled to the real GOES-18/19 UTC timeline, arcjet thruster flags, and cataloged solar flare windows.",
+  "random_seed": 42,
+  "rows": 10078,
+  "total_columns": 46,
+  "added_channels": [
+    "is_eclipse",
+    "solar_array_power_w",
+    "battery_voltage_v",
+    "battery_current_a",
+    "battery_soc_pct",
+    "bus_voltage_v",
+    "battery_temp_c",
+    "obc_temp_c",
+    "solar_panel_temp_c",
+    "payload_temp_c",
+    "reaction_wheel_rpm",
+    "gyro_drift_deg_hr",
+    "cpu_load_pct",
+    "memory_usage_pct",
+    "rf_signal_strength_dbm",
+    "in_xray_flare",
+    "hk_anomaly_flag"
+  ],
+  "eclipse_minutes": 504,
+  "injected_anomalies": {
+    "battery_voltage_sag": {
+      "start_utc": "2026-12-14 01:24:00+00:00",
+      "end_utc": "2026-12-14 04:13:00+00:00",
+      "minutes": 170
+    },
+    "obc_payload_thermal_drift": {
+      "start_utc": "2026-12-16 03:51:00+00:00",
+      "end_utc": "2026-12-16 07:34:00+00:00",
+      "minutes": 224
+    },
+    "reaction_wheel_jitter_gyro_drift": {
+      "start_utc": "2026-12-17 23:27:00+00:00",
+      "end_utc": "2026-12-18 01:48:00+00:00",
+      "minutes": 142
+    }
+  },
+  "total_hk_anomaly_minutes": 536,
+  "total_hk_anomaly_pct": 5.32
+}
