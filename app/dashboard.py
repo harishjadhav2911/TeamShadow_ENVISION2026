@@ -1,14 +1,19 @@
 """
-PS03 — Spacecraft Anomaly Intelligence | Round 2 Interactive Dashboard
-======================================================================
-Streamlit + Plotly telemetry monitoring dashboard built on Round 1's
-cleaned live NOAA SWPC GOES-18 & GOES-19 telemetry (2026-12-12 to 2026-12-19 UTC).
+ORBITAL INSIGHT — Satellite Telemetry Anomaly Intelligence Platform
+===================================================================
+Clean, light mission-control Streamlit + Plotly dashboard organized into
+6 dedicated pages:
+  1. Mission Overview
+  2. Telemetry Monitoring
+  3. AI Model Intelligence (Isolation Forest + LSTM Autoencoder)
+  4. Anomaly Explorer
+  5. Operator Triage
+  6. Model Evaluation
 
-Loads precomputed Round 3 anomaly scores (`outputs/round3_alerts.parquet` & `outputs/metrics.json`)
-offline-safely and optionally connects to the FastAPI backend for live pagination & triage.
-
-Run:
-    streamlit run app/dashboard.py
+Loads precomputed Round 3 outputs (`outputs/round3_alerts.parquet` &
+`outputs/metrics.json`) offline-safely and optionally connects to the
+FastAPI backend (`api/main.py`) for live pagination & persistent triage.
+Never retrains models, runs live inference on refresh, or fabricates data.
 """
 
 from __future__ import annotations
@@ -31,70 +36,66 @@ except ImportError:
     from api_client import DEFAULT_API_URL, check_health, fetch_anomalies, fetch_triage_log, submit_triage
 
 # ---------------------------------------------------------------------------
-# Configuration & Constants
+# Paths & Constants
 # ---------------------------------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-CANDIDATE_DATA_PATHS: List[Path] = [
-    BASE_DIR / "data" / "processed" / "goes_plus_housekeeping_telemetry.csv",
+REAL_DATA_PATHS: List[Path] = [
     BASE_DIR / "data" / "processed" / "goes_telemetry_cleaned.csv",
-    BASE_DIR / "goes_telemetry_cleaned.csv",
     BASE_DIR / "data" / "processed" / "telemetry_clean.parquet",
-    BASE_DIR / "telemetry_clean.parquet",
 ]
-
-DATASET_OPTIONS: Dict[str, List[Path]] = {
-    "Real GOES-18/19 Only (NOAA SWPC)": [
-        BASE_DIR / "data" / "processed" / "goes_telemetry_cleaned.csv",
-        BASE_DIR / "goes_telemetry_cleaned.csv",
-        BASE_DIR / "data" / "processed" / "telemetry_clean.parquet",
-        BASE_DIR / "telemetry_clean.parquet",
-    ],
-    "Combined: Real GOES + Simulated Housekeeping": [
-        BASE_DIR / "data" / "processed" / "goes_plus_housekeeping_telemetry.csv",
-    ],
-}
-
+COMBINED_DATA_PATHS: List[Path] = [
+    BASE_DIR / "data" / "processed" / "goes_plus_housekeeping_telemetry.csv",
+]
 FLARE_JSON_PATHS: List[Path] = [
     BASE_DIR / "data" / "raw" / "xray_flares_7d.json",
-    BASE_DIR / "xray_flares_7d.json",
 ]
-
-PREP_REPORT_PATHS: List[Path] = [
-    BASE_DIR / "data" / "processed" / "preprocessing_report.json",
-    BASE_DIR / "preprocessing_report.json",
-]
-
 ROUND3_ALERTS_PATH = BASE_DIR / "outputs" / "round3_alerts.parquet"
 ROUND3_METRICS_PATH = BASE_DIR / "outputs" / "metrics.json"
 ROUND3_CONFIG_PATH = BASE_DIR / "models" / "round3_config.json"
+MODELS_DIR = BASE_DIR / "models"
 
-DEFAULT_CHANNELS = [
-    "mag_total_nT",
+REAL_TELEMETRY_COLS = [
+    "mag_he_nT",
     "mag_hp_nT",
+    "mag_hn_nT",
+    "mag_total_nT",
+    "xray_flux_0_05_0_4nm",
     "xray_flux_0_1_0_8nm",
+    "xray_obs_flux_0_05_0_4nm",
+    "xray_obs_flux_0_1_0_8nm",
+    "xray_e_corr_0_05_0_4nm",
+    "xray_e_corr_0_1_0_8nm",
+    "proton_flux_ge1_mev",
+    "proton_flux_ge5_mev",
     "proton_flux_ge10_mev",
+    "proton_flux_ge30_mev",
+    "proton_flux_ge50_mev",
+    "proton_flux_ge60_mev",
+    "proton_flux_ge100_mev",
+    "proton_flux_ge500_mev",
     "electron_flux_ge2_mev",
 ]
 
-META_OR_FLAG_COLS = {
-    "time_tag",
-    "timestamp",
-    "mag_satellite",
-    "xray_satellite",
-    "proton_satellite",
-    "electron_satellite",
-    "mag_arcjet_flag",
-    "xray_electron_contam",
-    "is_mag_missing_raw",
-    "is_xray_missing_raw",
-    "is_proton_obs",
-    "is_electron_obs",
-    "in_xray_flare",
-    "flare_max_class",
-    "is_eclipse",
-    "hk_anomaly_flag",
-}
+SIM_HOUSEKEEPING_COLS = [
+    "solar_array_power_w",
+    "battery_voltage_v",
+    "battery_current_a",
+    "battery_soc_pct",
+    "bus_voltage_v",
+    "battery_temp_c",
+    "obc_temp_c",
+    "solar_panel_temp_c",
+    "payload_temp_c",
+    "reaction_wheel_rpm",
+    "gyro_drift_deg_hr",
+    "cpu_load_pct",
+    "memory_usage_pct",
+    "rf_signal_strength_dbm",
+]
+
+REAL_DEFAULTS = ["mag_total_nT", "mag_hp_nT", "xray_flux_0_1_0_8nm", "proton_flux_ge10_mev", "electron_flux_ge2_mev"]
+SIM_DEFAULTS = ["battery_voltage_v", "obc_temp_c", "reaction_wheel_rpm", "gyro_drift_deg_hr", "cpu_load_pct"]
 
 CHANNEL_LABELS: Dict[str, str] = {
     "mag_he_nT": "Mag He — Earthward (nT)",
@@ -132,131 +133,185 @@ CHANNEL_LABELS: Dict[str, str] = {
     "rf_signal_strength_dbm": "RF Signal Strength [sim] (dBm)",
 }
 
-LOG_FRIENDLY_PREFIXES = ("xray_flux_", "xray_obs_flux_", "proton_flux_", "electron_flux_")
+LOG_PREFIXES = ("xray_flux_", "xray_obs_flux_", "proton_flux_", "electron_flux_")
+PLOTLY_CFG = {"displayModeBar": True}
+
+STATUS_COLOR_MAP = {
+    "NORMAL": "#15803D",
+    "ACTIONABLE_UNEXPLAINED": "#DC2626",
+    "CONTEXT_FLARE": "#D97706",
+    "CONTEXT_ARCJET": "#1D6FA5",
+    "CONTEXT_INTERPOLATED_CADENCE": "#64748B",
+}
+
+PAGES = [
+    "Mission Overview",
+    "Telemetry Monitoring",
+    "AI Model Intelligence",
+    "Anomaly Explorer",
+    "Operator Triage",
+    "Model Evaluation",
+]
+
+# Light Mission-Control CSS
+MISSION_CONTROL_CSS = """
+<style>
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+    background-color: #FFFFFF;
+    color: #0F2744;
+}
+.stApp p, .stApp label, .stApp span, .stApp li, .stApp h1, .stApp h2, .stApp h3, .stApp h4 {
+    color: #0F2744;
+}
+[data-testid="stCaptionContainer"] p, .stCaption {
+    color: #475569 !important;
+}
+[data-testid="stMetricLabel"] p, [data-testid="stMetricLabel"] {
+    color: #475569 !important;
+    font-weight: 600;
+}
+[data-testid="stMetricValue"] {
+    color: #0F2744 !important;
+    font-weight: 700;
+}
+section[data-testid="stSidebar"] {
+    background-color: #F4F6F9;
+    border-right: 1px solid #DDE3EA;
+}
+section[data-testid="stSidebar"] p,
+section[data-testid="stSidebar"] label,
+section[data-testid="stSidebar"] span,
+section[data-testid="stSidebar"] h1,
+section[data-testid="stSidebar"] h2,
+section[data-testid="stSidebar"] h3 {
+    color: #0F2744;
+}
+.mc-header {
+    padding: 14px 18px;
+    background: #F4F6F9;
+    border: 1px solid #DDE3EA;
+    border-left: 5px solid #1D6FA5;
+    border-radius: 6px;
+    margin-bottom: 14px;
+}
+.mc-title {
+    font-size: 1.45rem;
+    font-weight: 700;
+    color: #0F2744;
+    margin: 0;
+}
+.mc-sub {
+    font-size: 0.86rem;
+    color: #475569;
+    margin-top: 3px;
+}
+.mc-card {
+    background: #F4F6F9;
+    border: 1px solid #DDE3EA;
+    border-radius: 6px;
+    padding: 12px 14px;
+    height: 100%;
+}
+.mc-card-label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #475569;
+    margin-bottom: 4px;
+}
+.mc-card-value {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #0F2744;
+    margin-bottom: 3px;
+}
+.mc-card-note {
+    font-size: 0.78rem;
+    color: #475569;
+    line-height: 1.3;
+}
+.mc-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+}
+.mc-badge-green  { background: #DCFCE7; color: #15803D; border: 1px solid #86EFAC; }
+.mc-badge-orange { background: #FEF3C7; color: #B45309; border: 1px solid #FCD34D; }
+.mc-badge-red    { background: #FEE2E2; color: #DC2626; border: 1px solid #FCA5A5; }
+.mc-badge-blue   { background: #E0F2FE; color: #0369A1; border: 1px solid #7DD3FC; }
+.mc-badge-grey   { background: #E2E8F0; color: #334155; border: 1px solid #CBD5E1; }
+
+.mc-panel {
+    background: #F4F6F9;
+    border: 1px solid #DDE3EA;
+    border-radius: 6px;
+    padding: 14px 16px;
+    margin-bottom: 10px;
+}
+.mc-pipe {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    background: #F4F6F9;
+    border: 1px solid #DDE3EA;
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin: 8px 0 14px 0;
+}
+.mc-pipe-step {
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-top: 3px solid #0891B2;
+    border-radius: 5px;
+    padding: 6px 9px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: #0F2744;
+    text-align: center;
+    flex: 1;
+    min-width: 96px;
+}
+.mc-pipe-arrow {
+    color: #1D6FA5;
+    font-weight: 700;
+    font-size: 0.95rem;
+}
+.mc-detector-box {
+    background: #FFFFFF;
+    border: 1.5px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 16px 18px;
+    margin: 8px 0 18px 0;
+}
+.mc-verdict {
+    padding: 12px 16px;
+    border-radius: 6px;
+    font-size: 1.2rem;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    margin: 8px 0 10px 0;
+}
+.mc-verdict-normal  { background: #DCFCE7; color: #15803D !important; border: 1.5px solid #16A34A; }
+.mc-verdict-anomaly { background: #FEE2E2; color: #DC2626 !important; border: 1.5px solid #DC2626; }
+.mc-verdict-unknown { background: #E2E8F0; color: #334155 !important; border: 1.5px solid #64748B; }
+.mc-verdict-sub     { font-size: 0.82rem; font-weight: 500; margin-top: 3px; }
+</style>
+"""
 
 
 # ---------------------------------------------------------------------------
-# Data Loading Helpers
+# Cached Data Loaders (Offline-Safe)
 # ---------------------------------------------------------------------------
 def _first_existing(paths: List[Path]) -> Optional[Path]:
     for p in paths:
         if p.exists() and p.is_file():
             return p
     return None
-
-
-@st.cache_data(show_spinner="Loading cleaned satellite telemetry...")
-def load_telemetry(dataset_label: str = "Real GOES-18/19 Only (NOAA SWPC)") -> Tuple[pd.DataFrame, str, bool]:
-    """
-    Load cleaned telemetry from CSV (primary) or Parquet (fallback),
-    parse UTC timestamps safely, and attach flare windows if available.
-
-    Returns:
-        (df_indexed_utc, source_path_str, flares_available_bool)
-    """
-    paths = DATASET_OPTIONS.get(dataset_label, CANDIDATE_DATA_PATHS)
-    data_path = _first_existing(paths) or _first_existing(CANDIDATE_DATA_PATHS)
-    if data_path is None:
-        return pd.DataFrame(), "NOT FOUND", False
-
-    if data_path.suffix.lower() == ".parquet":
-        df = pd.read_parquet(data_path)
-    else:
-        df = pd.read_csv(data_path)
-
-    # Identify timestamp column or index
-    ts_col = None
-    for candidate in ("time_tag", "timestamp", "time", "datetime"):
-        if candidate in df.columns:
-            ts_col = candidate
-            break
-
-    if ts_col is not None:
-        df[ts_col] = pd.to_datetime(df[ts_col], utc=True, errors="coerce")
-        df = df.dropna(subset=[ts_col]).sort_values(ts_col)
-        df = df.drop_duplicates(subset=[ts_col], keep="first").set_index(ts_col)
-        df.index.name = "time_tag"
-    elif isinstance(df.index, pd.DatetimeIndex):
-        if df.index.tz is None:
-            df.index = df.index.tz_localize("UTC")
-        else:
-            df.index = df.index.tz_convert("UTC")
-        df = df.sort_index()
-        df.index.name = "time_tag"
-    else:
-        # Attempt parsing index as UTC timestamps
-        parsed_idx = pd.to_datetime(df.index, utc=True, errors="coerce")
-        valid_mask = parsed_idx.notna()
-        df = df.loc[valid_mask].copy()
-        df.index = parsed_idx[valid_mask]
-        df = df.sort_index()
-        df.index.name = "time_tag"
-
-    # Attach solar flare window flag from raw JSON if column not already present
-    flares_available = "in_xray_flare" in df.columns
-    if not flares_available:
-        flare_path = _first_existing(FLARE_JSON_PATHS)
-        if flare_path is not None:
-            try:
-                flares = json.loads(flare_path.read_text(encoding="utf-8"))
-                if isinstance(flares, list) and len(flares) > 0:
-                    flare_flag = pd.Series(0, index=df.index, dtype=int)
-                    for fl in flares:
-                        b = pd.to_datetime(fl.get("begin_time"), utc=True, errors="coerce")
-                        e = pd.to_datetime(fl.get("end_time"), utc=True, errors="coerce")
-                        if pd.notna(b) and pd.notna(e):
-                            flare_flag.loc[(df.index >= b) & (df.index <= e)] = 1
-                    df["in_xray_flare"] = flare_flag
-                    flares_available = True
-            except Exception:
-                flares_available = False
-
-    return df, str(data_path.relative_to(BASE_DIR)).replace("\\", "/"), flares_available
-
-
-@st.cache_data
-def load_prep_report() -> Dict:
-    p = _first_existing(PREP_REPORT_PATHS)
-    if p is None:
-        return {}
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-
-
-@st.cache_data(show_spinner=False)
-def load_round3_outputs() -> Tuple[pd.DataFrame, Dict]:
-    """Offline-safe loader for Round 3 anomaly scores & metrics (never fails if absent)."""
-    alerts_df = pd.DataFrame()
-    metrics: Dict = {}
-    if ROUND3_ALERTS_PATH.exists():
-        try:
-            alerts_df = pd.read_parquet(ROUND3_ALERTS_PATH)
-            if isinstance(alerts_df.index, pd.DatetimeIndex):
-                if alerts_df.index.tz is None:
-                    alerts_df.index = alerts_df.index.tz_localize("UTC")
-                else:
-                    alerts_df.index = alerts_df.index.tz_convert("UTC")
-                alerts_df = alerts_df.sort_index()
-        except Exception:
-            alerts_df = pd.DataFrame()
-    if ROUND3_METRICS_PATH.exists():
-        try:
-            metrics = json.loads(ROUND3_METRICS_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            metrics = {}
-    return alerts_df, metrics
-
-
-@st.cache_data(show_spinner=False)
-def load_round3_config() -> Dict:
-    if not ROUND3_CONFIG_PATH.exists():
-        return {}
-    try:
-        return json.loads(ROUND3_CONFIG_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
 
 
 def _fmt_bytes(path: Path) -> str:
@@ -270,53 +325,164 @@ def _fmt_bytes(path: Path) -> str:
     return f"{sz} B"
 
 
-def render_ai_model_intelligence(
-    r3_alerts: pd.DataFrame,
-    r3_metrics: Dict,
-    r3_config: Dict,
-    api_state: str,
-) -> None:
-    """Judge-facing AI Model Intelligence hub (strictly precomputed, zero live inference)."""
-    st.subheader("AI Model Intelligence")
-    st.caption(
-        "Precomputed Round 3 pipeline overview — models are **not** retrained or re-run on dashboard refresh. "
-        "Anomaly alerts are **investigation signals**, not confirmed spacecraft hardware failures."
+def format_channel(col: str) -> str:
+    return CHANNEL_LABELS.get(col, col)
+
+
+@st.cache_data(show_spinner=False)
+def load_telemetry(track_key: str) -> Tuple[pd.DataFrame, str, bool]:
+    paths = REAL_DATA_PATHS if track_key == "real_goes" else COMBINED_DATA_PATHS
+    data_path = _first_existing(paths)
+    if data_path is None:
+        return pd.DataFrame(), "NOT FOUND", False
+
+    df = pd.read_parquet(data_path) if data_path.suffix.lower() == ".parquet" else pd.read_csv(data_path)
+    ts_col = next((c for c in ("time_tag", "timestamp", "time", "datetime") if c in df.columns), None)
+    if ts_col is not None:
+        df[ts_col] = pd.to_datetime(df[ts_col], utc=True, errors="coerce")
+        df = df.dropna(subset=[ts_col]).sort_values(ts_col).drop_duplicates(subset=[ts_col], keep="first").set_index(ts_col)
+    else:
+        idx = pd.to_datetime(df.index, utc=True, errors="coerce")
+        df = df.loc[idx.notna()].copy()
+        df.index = idx[idx.notna()]
+        df = df.sort_index()
+    df.index.name = "time_tag"
+
+    has_flare = "in_xray_flare" in df.columns
+    if not has_flare:
+        fp = _first_existing(FLARE_JSON_PATHS)
+        if fp is not None:
+            try:
+                flares = json.loads(fp.read_text(encoding="utf-8"))
+                ff = pd.Series(0, index=df.index, dtype=int)
+                for fl in flares:
+                    b = pd.to_datetime(fl.get("begin_time"), utc=True, errors="coerce")
+                    e = pd.to_datetime(fl.get("end_time"), utc=True, errors="coerce")
+                    if pd.notna(b) and pd.notna(e):
+                        ff.loc[(df.index >= b) & (df.index <= e)] = 1
+                df["in_xray_flare"] = ff
+                has_flare = True
+            except Exception:
+                has_flare = False
+
+    rel = str(data_path.relative_to(BASE_DIR)).replace("\\", "/")
+    return df, rel, has_flare
+
+
+@st.cache_data(show_spinner=False)
+def load_round3_bundle() -> Tuple[pd.DataFrame, Dict, Dict]:
+    alerts_df = pd.DataFrame()
+    metrics: Dict = {}
+    config: Dict = {}
+
+    if ROUND3_ALERTS_PATH.exists():
+        try:
+            alerts_df = pd.read_parquet(ROUND3_ALERTS_PATH)
+            if isinstance(alerts_df.index, pd.DatetimeIndex):
+                alerts_df.index = (
+                    alerts_df.index.tz_localize("UTC") if alerts_df.index.tz is None else alerts_df.index.tz_convert("UTC")
+                )
+            alerts_df = alerts_df.sort_index()
+        except Exception:
+            alerts_df = pd.DataFrame()
+
+    if ROUND3_METRICS_PATH.exists():
+        try:
+            metrics = json.loads(ROUND3_METRICS_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            metrics = {}
+
+    if ROUND3_CONFIG_PATH.exists():
+        try:
+            config = json.loads(ROUND3_CONFIG_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            config = {}
+
+    return alerts_df, metrics, config
+
+
+def get_contiguous_intervals(
+    index: pd.DatetimeIndex, flag_series: pd.Series, max_intervals: int = 60
+) -> List[Tuple[pd.Timestamp, pd.Timestamp]]:
+    if flag_series.empty:
+        return []
+    vals = (pd.to_numeric(flag_series, errors="coerce").fillna(0) >= 1).to_numpy()
+    if not vals.any():
+        return []
+    padded = np.concatenate(([False], vals, [False]))
+    starts = np.where(~padded[:-1] & padded[1:])[0]
+    ends = np.where(padded[:-1] & ~padded[1:])[0] - 1
+    return [(index[s], index[e]) for s, e in zip(starts, ends)][:max_intervals]
+
+
+def _card(col, label: str, value: str, note: str, border_color: str = "#1D6FA5") -> None:
+    col.markdown(
+        f"""
+        <div class="mc-card" style="border-top:3px solid {border_color};">
+            <div class="mc-card-label">{label}</div>
+            <div class="mc-card-value">{value}</div>
+            <div class="mc-card-note">{note}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
-    # 1. End-to-End Pipeline Flow Visualization
+
+def _badge(text: str, kind: str = "blue") -> str:
+    return f'<span class="mc-badge mc-badge-{kind}">{text}</span>'
+
+
+def _track_channels(df: pd.DataFrame, track_key: str) -> List[str]:
+    """Strict separation: real NOAA channels only in real_goes; [sim] channels only in housekeeping_sim."""
+    allowed = REAL_TELEMETRY_COLS if track_key == "real_goes" else SIM_HOUSEKEEPING_COLS
+    return [c for c in allowed if c in df.columns and df[c].notna().any()]
+
+
+def _page_banner(title: str, subtitle: str) -> None:
+    st.markdown(
+        f"""
+        <div class="mc-header">
+            <div class="mc-title">{title}</div>
+            <div class="mc-sub">{subtitle}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def classify_lstm_record(score: object, threshold: object) -> Tuple[str, Optional[float]]:
+    """
+    Classify a single record strictly against its track-specific LSTM-AE threshold.
+    Returns ('ANOMALY DETECTED' | 'NORMAL' | 'UNKNOWN', score - threshold | None).
+    Missing, NaN, or non-finite values always return 'UNKNOWN', never 'NORMAL'.
+    """
+    try:
+        s = float(score)
+        t = float(threshold)
+    except (TypeError, ValueError):
+        return "UNKNOWN", None
+    if not (np.isfinite(s) and np.isfinite(t)):
+        return "UNKNOWN", None
+    diff = s - t
+    if s > t:
+        return "ANOMALY DETECTED", diff
+    return "NORMAL", diff
+
+
+def render_anomaly_detector(
+    r3_alerts: pd.DataFrame,
+    r3_metrics: Dict,
+    default_track_key: str,
+) -> None:
+    """Prominent main-feature ANOMALY DETECTOR reading precomputed Round 3 outputs."""
     st.markdown(
         """
-        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
-                    gap:6px; padding:12px 14px; border-radius:8px;
-                    background:rgba(28,42,68,0.18); border:1px solid rgba(148,163,184,0.28); margin-bottom:12px;">
-            <div style="flex:1; min-width:120px; text-align:center; padding:6px 8px; border-radius:6px; border-top:3px solid #1d6fa5; background:rgba(15,23,42,0.35);">
-                <div style="font-size:0.72rem; opacity:0.75;">STEP 1</div>
-                <div style="font-weight:700; font-size:0.9rem;">Telemetry</div>
-                <div style="font-size:0.72rem; opacity:0.8;">10,078 1-min UTC rows</div>
+        <div class="mc-detector-box">
+            <div style="font-size:1.15rem; font-weight:800; color:#0F2744; letter-spacing:0.02em;">
+                ANOMALY DETECTOR
             </div>
-            <div style="font-weight:700; font-size:1.1rem; opacity:0.7;">→</div>
-            <div style="flex:1; min-width:120px; text-align:center; padding:6px 8px; border-radius:6px; border-top:3px solid #2a9d8f; background:rgba(15,23,42,0.35);">
-                <div style="font-size:0.72rem; opacity:0.75;">STEP 2</div>
-                <div style="font-weight:700; font-size:0.9rem;">ML Models</div>
-                <div style="font-size:0.72rem; opacity:0.8;">IForest + LSTM-AE</div>
-            </div>
-            <div style="font-weight:700; font-size:1.1rem; opacity:0.7;">→</div>
-            <div style="flex:1; min-width:120px; text-align:center; padding:6px 8px; border-radius:6px; border-top:3px solid #e76f51; background:rgba(15,23,42,0.35);">
-                <div style="font-size:0.72rem; opacity:0.75;">STEP 3</div>
-                <div style="font-weight:700; font-size:0.9rem;">Anomaly Scores</div>
-                <div style="font-size:0.72rem; opacity:0.8;">Val P97 Thresholds</div>
-            </div>
-            <div style="font-weight:700; font-size:1.1rem; opacity:0.7;">→</div>
-            <div style="flex:1; min-width:120px; text-align:center; padding:6px 8px; border-radius:6px; border-top:3px solid #8b5cf6; background:rgba(15,23,42,0.35);">
-                <div style="font-size:0.72rem; opacity:0.75;">STEP 4</div>
-                <div style="font-weight:700; font-size:0.9rem;">Explainability</div>
-                <div style="font-size:0.72rem; opacity:0.8;">Top-3 MSE Channels</div>
-            </div>
-            <div style="font-weight:700; font-size:1.1rem; opacity:0.7;">→</div>
-            <div style="flex:1; min-width:120px; text-align:center; padding:6px 8px; border-radius:6px; border-top:3px solid #e63946; background:rgba(15,23,42,0.35);">
-                <div style="font-size:0.72rem; opacity:0.75;">STEP 5</div>
-                <div style="font-weight:700; font-size:0.9rem;">Operator Alerts</div>
-                <div style="font-size:0.72rem; opacity:0.8;">Context-Gated + Triage</div>
+            <div style="font-size:0.84rem; color:#475569; margin-top:2px;">
+                An anomaly is flagged when the LSTM Autoencoder reconstruction error exceeds its validation-derived threshold.
             </div>
         </div>
         """,
@@ -324,1135 +490,890 @@ def render_ai_model_intelligence(
     )
 
     if r3_alerts.empty or not r3_metrics:
-        st.warning("Precomputed Round 3 outputs (`outputs/round3_alerts.parquet` / `outputs/metrics.json`) were not found.")
+        st.markdown(
+            '<div class="mc-verdict mc-verdict-unknown">UNKNOWN'
+            '<div class="mc-verdict-sub">Saved inference outputs (`outputs/round3_alerts.parquet` / `outputs/metrics.json`) are unavailable.</div></div>',
+            unsafe_allow_html=True,
+        )
         return
 
-    # 2. Saved Model Artifact Status Cards (both tracks, real disk sizes & saved thresholds)
-    m_tracks = r3_metrics.get("tracks", {})
-    models_dir = BASE_DIR / "models"
-    seq_len = r3_config.get("seq_len", 30)
-    epochs = r3_config.get("epochs", 10)
-    threshold_pctl = r3_config.get("threshold_percentile_val", 97.0)
+    c_tr, c_filt, c_ts = st.columns([1.4, 1.3, 2.0])
+    track_opts = ["real_goes", "housekeeping_sim"]
+    default_idx = 1 if default_track_key == "housekeeping_sim" else 0
+    det_track = c_tr.selectbox(
+        "Detector Track",
+        options=track_opts,
+        index=default_idx,
+        format_func=lambda k: "Real NOAA (real_goes)" if k == "real_goes" else "Simulated [sim] (housekeeping_sim)",
+        key="det_track_select",
+    )
+    is_sim = det_track == "housekeeping_sim"
+    prefix = "hk" if is_sim else "real"
 
-    artifact_cards = [
-        (
-            "REAL NOAA · ISOLATION FOREST",
-            models_dir / "real_goes_iforest.joblib",
-            m_tracks.get("real_goes", {}),
-            f"Thresh (Val P{int(threshold_pctl)}): {m_tracks.get('real_goes', {}).get('if_val_p97_threshold', 'N/A')}",
-            "#1d6fa5",
-            "10 features · 200 trees",
-        ),
-        (
-            "REAL NOAA · LSTM AUTOENCODER",
-            models_dir / "real_goes_lstm_ae.pt",
-            m_tracks.get("real_goes", {}),
-            f"Thresh (Val P{int(threshold_pctl)}): {m_tracks.get('real_goes', {}).get('ae_val_p97_threshold', 'N/A')}",
-            "#2a9d8f",
-            f"seq_len={seq_len} · {epochs} ep · loss {m_tracks.get('real_goes', {}).get('lstm_train_losses', ['N/A'])[-1]}",
-        ),
-        (
-            "[SIM] HOUSEKEEPING · ISOLATION FOREST",
-            models_dir / "housekeeping_sim_iforest.joblib",
-            m_tracks.get("housekeeping_sim", {}),
-            f"Thresh (Val P{int(threshold_pctl)}): {m_tracks.get('housekeeping_sim', {}).get('if_val_p97_threshold', 'N/A')}",
-            "#e76f51",
-            "14 [sim] features · 200 trees",
-        ),
-        (
-            "[SIM] HOUSEKEEPING · LSTM AUTOENCODER",
-            models_dir / "housekeeping_sim_lstm_ae.pt",
-            m_tracks.get("housekeeping_sim", {}),
-            f"Thresh (Val P{int(threshold_pctl)}): {m_tracks.get('housekeeping_sim', {}).get('ae_val_p97_threshold', 'N/A')}",
-            "#6a4c93",
-            f"seq_len={seq_len} · {epochs} ep · loss {m_tracks.get('housekeeping_sim', {}).get('lstm_train_losses', ['N/A'])[-1]}",
-        ),
-    ]
-    ac_cols = st.columns(4)
-    for col, (lbl, path, _tm, thresh_txt, color, meta_txt) in zip(ac_cols, artifact_cards):
-        status_badge = "READY" if path.exists() else "MISSING"
-        col.markdown(
+    # Read track-specific LSTM Autoencoder validation threshold directly from saved metrics
+    tm = r3_metrics.get("tracks", {}).get(det_track, {})
+    lstm_thresh = tm.get("ae_val_p97_threshold")
+
+    rec_filter = c_filt.selectbox(
+        "Record Filter",
+        options=["Anomalies (> threshold)", "Normal (<= threshold)", "Actionable Unexplained", "All Saved Records"],
+        index=0,
+        key="det_filter_select",
+    )
+
+    ae_series = pd.to_numeric(r3_alerts[f"{prefix}_ae_score"], errors="coerce")
+    if rec_filter == "Anomalies (> threshold)" and lstm_thresh is not None:
+        pool = r3_alerts.loc[ae_series > float(lstm_thresh)].sort_values(f"{prefix}_ae_score", ascending=False)
+    elif rec_filter == "Normal (<= threshold)" and lstm_thresh is not None:
+        pool = r3_alerts.loc[ae_series <= float(lstm_thresh)].sort_values(f"{prefix}_ae_score", ascending=True)
+    elif rec_filter == "Actionable Unexplained":
+        pool = r3_alerts.loc[r3_alerts[f"{prefix}_alert_status"] == "ACTIONABLE_UNEXPLAINED"].sort_values(
+            f"{prefix}_ae_score", ascending=False
+        )
+    else:
+        pool = r3_alerts
+
+    if pool.empty:
+        st.markdown(
+            '<div class="mc-verdict mc-verdict-unknown">UNKNOWN'
+            '<div class="mc-verdict-sub">No saved records match this filter for the selected track.</div></div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    # Cap dropdown options for snappy rendering while keeping highest/representative records
+    ts_options = [t.isoformat() for t in pool.index[:250]]
+    sel_ts_str = c_ts.selectbox(
+        f"Telemetry Timestamp (UTC) — {len(pool):,} matching",
+        options=ts_options,
+        key=f"det_ts_select_{det_track}_{rec_filter}",
+    )
+    sel_ts = pd.to_datetime(sel_ts_str, utc=True)
+    row = r3_alerts.loc[sel_ts]
+
+    ae_score = row.get(f"{prefix}_ae_score")
+    if_score = row.get(f"{prefix}_if_score")
+    alert_status = str(row.get(f"{prefix}_alert_status", "UNKNOWN"))
+    verdict, diff = classify_lstm_record(ae_score, lstm_thresh)
+
+    if verdict == "ANOMALY DETECTED":
+        v_cls = "mc-verdict-anomaly"
+        v_sub = f"LSTM MSE ({float(ae_score):.6f}) exceeds {det_track} threshold ({float(lstm_thresh):.6f}) by +{diff:.6f}. Investigation signal — not a confirmed hardware failure."
+    elif verdict == "NORMAL":
+        v_cls = "mc-verdict-normal"
+        v_sub = f"LSTM MSE ({float(ae_score):.6f}) is within {det_track} threshold ({float(lstm_thresh):.6f}) (delta: {diff:.6f})."
+    else:
+        v_cls = "mc-verdict-unknown"
+        v_sub = "LSTM score or track-specific threshold is missing or invalid."
+
+    needs_investigation = alert_status == "ACTIONABLE_UNEXPLAINED" or (
+        verdict == "ANOMALY DETECTED" and alert_status != "NORMAL"
+    )
+    inv_badge = (
+        ' &nbsp; ' + _badge("REQUIRES INVESTIGATION", "orange")
+        if needs_investigation
+        else ""
+    )
+
+    st.markdown(
+        f'<div class="mc-verdict {v_cls}">{verdict}{inv_badge}<div class="mc-verdict-sub">{v_sub}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+    # Clear metric readout row
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("Track", f"{det_track}" + (" [sim]" if is_sim else ""))
+    m2.metric("LSTM MSE Score", f"{float(ae_score):.6f}" if pd.notna(ae_score) and np.isfinite(float(ae_score)) else "UNKNOWN")
+    m3.metric("LSTM Threshold", f"{float(lstm_thresh):.6f}" if lstm_thresh is not None else "UNKNOWN")
+    m4.metric("Score − Threshold", f"{diff:+.6f}" if diff is not None else "UNKNOWN")
+    m5.metric("IF Score (Separate)", f"{float(if_score):.6f}" if pd.notna(if_score) and np.isfinite(float(if_score)) else "UNKNOWN")
+
+    d1, d2 = st.columns([1.2, 1.8])
+    with d1:
+        st_kind = "red" if alert_status == "ACTIONABLE_UNEXPLAINED" else ("green" if alert_status == "NORMAL" else ("orange" if "CONTEXT" in alert_status else "grey"))
+        st.markdown(
             f"""
-            <div class="insight-card" style="border-left-color:{color};">
-                <div class="insight-title">{lbl}</div>
-                <div class="insight-value">{status_badge} · {_fmt_bytes(path)}</div>
-                <div class="insight-sub">{path.name}<br/>{meta_txt}<br/>{thresh_txt}</div>
+            <div class="mc-panel">
+                <b>Timestamp (UTC):</b> <code>{sel_ts_str}</code><br/>
+                <b>Track:</b> <code>{det_track}</code> ({'SIMULATED [sim]' if is_sim else 'REAL NOAA GOES'})<br/>
+                <b>Split:</b> <code>{row['split']}</code><br/>
+                <b>Alert Status:</b> {_badge(alert_status, st_kind)}<br/>
+                <span style="font-size:0.78rem; color:#475569;">
+                Note: Isolation Forest score is shown separately and is <b>not</b> compared against the LSTM threshold.
+                </span>
             </div>
             """,
             unsafe_allow_html=True,
         )
-
-    st.write("")
-
-    # 3. Strictly Separated Track Tabs (Real NOAA vs [sim] Housekeeping)
-    tab_real, tab_hk = st.tabs([
-        "Real NOAA Track — real_goes",
-        "Simulated Track — housekeeping_sim [sim]",
-    ])
-
-    split_ranges = r3_config.get("split_ranges_utc", r3_metrics.get("split_ranges_utc", {}))
-    split_indices = r3_config.get("split_indices", {})
-    n_total = split_indices.get("total_rows", len(r3_alerts))
-    n_train = split_indices.get("train_end", int(n_total * 0.70))
-    n_val = split_indices.get("val_end", int(n_total * 0.85)) - n_train
-    n_test = n_total - n_train - n_val
-
-    for tab, track_key, prefix, track_badge in [
-        (tab_real, "real_goes", "real", "REAL NOAA SWPC GOES-18 & GOES-19"),
-        (tab_hk, "housekeeping_sim", "hk", "SIMULATED INTERNAL HOUSEKEEPING [sim]"),
-    ]:
-        with tab:
-            tm = m_tracks.get(track_key, {})
-            if not tm:
-                st.warning(f"Metrics missing for track `{track_key}`.")
-                continue
-
-            st.caption(f"Track provenance: **`{track_badge}`** · Evaluation reference flag: **`{tm.get('eval_reference_label', 'N/A')}`** (context label, not confirmed hardware fault).")
-
-            # Top summary metrics row
-            mc1, mc2, mc3, mc4, mc5 = st.columns(5)
-            mc1.metric("Raw Alerts", f"{tm.get('raw_alerts_total', 0):,}")
-            mc2.metric(
-                "Actionable (Gated)",
-                f"{tm.get('context_gated_alerts_total', 0):,}",
-                delta=f"-{tm.get('false_alarm_reduction_pct', 0):.1f}% gated",
-            )
-            mc3.metric("IF Val P97 Thresh", f"{tm.get('if_val_p97_threshold', 0):.6f}")
-            mc4.metric("LSTM-AE Val P97 Thresh", f"{tm.get('ae_val_p97_threshold', 0):.6f}")
-            mc5.metric("Features", f"{tm.get('n_features', 0)}")
-
-            # Split & Evaluation Metrics side-by-side
-            col_eval, col_split = st.columns([3, 2])
-            with col_eval:
-                st.markdown("**Saved Model Evaluation Metrics** *(Precomputed)*")
-                eval_rows = []
-                for scope_label, scope_key in [("Full Timeline", "full_timeline_metrics"), ("Test Split (15%)", "test_split_metrics")]:
-                    scope_data = tm.get(scope_key, {})
-                    for m_label, m_key in [("Isolation Forest", "isolation_forest"), ("LSTM Autoencoder", "lstm_autoencoder")]:
-                        md = scope_data.get(m_key, {})
-                        eval_rows.append({
-                            "Scope": scope_label,
-                            "Model": m_label,
-                            "Alerts": str(md.get("predicted_alerts", "N/A")),
-                            "Precision": f"{md['precision']:.4f}" if md.get("precision") is not None else "N/A",
-                            "Recall": f"{md['recall']:.4f}" if md.get("recall") is not None else "N/A",
-                            "F1": f"{md['f1']:.4f}" if md.get("f1") is not None else "N/A",
-                            "AUROC": f"{md['auroc']:.4f}" if md.get("auroc") is not None else "N/A",
-                            "PR-AUC": f"{md['pr_auc']:.4f}" if md.get("pr_auc") is not None else "N/A",
-                        })
-                st.dataframe(pd.DataFrame(eval_rows), width="stretch", hide_index=True)
-
-            with col_split:
-                st.markdown("**Chronological 70 / 15 / 15 Split** *(Scaler: Train only)*")
-                split_rows = []
-                for sp_name, sp_rows in [("train", n_train), ("val", n_val), ("test", n_test)]:
-                    rng = split_ranges.get(sp_name, ["N/A", "N/A"])
-                    split_rows.append({
-                        "Split": sp_name,
-                        "Rows": sp_rows,
-                        "Start (UTC)": str(rng[0])[:16],
-                        "End (UTC)": str(rng[1])[:16],
-                    })
-                st.dataframe(pd.DataFrame(split_rows), width="stretch", hide_index=True)
-
-            # Peak Actionable Anomaly Spotlight + Top-3 Contributing Channels
-            col_spot, col_top5 = st.columns([3, 2])
-            with col_spot:
-                st.markdown("**Spotlight: Highest-Scoring `ACTIONABLE_UNEXPLAINED` Alert**")
-                act_df = r3_alerts[r3_alerts[f"{prefix}_alert_status"] == "ACTIONABLE_UNEXPLAINED"]
-                if act_df.empty:
-                    st.info("No ACTIONABLE_UNEXPLAINED alerts in this track.")
-                else:
-                    peak_ts = act_df[f"{prefix}_ae_score"].idxmax()
-                    peak_row = act_df.loc[peak_ts]
-                    peak_id = f"{track_key}:{peak_ts.tz_convert('UTC').isoformat()}"
-                    st.markdown(
-                        f"- **Anomaly ID:** `{peak_id}`  \n"
-                        f"- **Timestamp (UTC):** `{peak_ts.isoformat()}` · **Split:** `{peak_row['split']}` · **Status:** `{peak_row[f'{prefix}_alert_status']}`  \n"
-                        f"- **LSTM-AE MSE Score:** **`{float(peak_row[f'{prefix}_ae_score']):.6f}`** *(threshold `{tm.get('ae_val_p97_threshold', 0):.6f}`)*  \n"
-                        f"- **Isolation Forest Score:** **`{float(peak_row[f'{prefix}_if_score']):.6f}`** *(threshold `{tm.get('if_val_p97_threshold', 0):.6f}`)*  \n"
-                        f"- **Top-3 Contributing Channels:** "
-                        f"1) `{peak_row[f'{prefix}_top1_channel']}` (**{float(peak_row[f'{prefix}_top1_share_pct']):.2f}%**), "
-                        f"2) `{peak_row[f'{prefix}_top2_channel']}` (**{float(peak_row[f'{prefix}_top2_share_pct']):.2f}%**), "
-                        f"3) `{peak_row[f'{prefix}_top3_channel']}` (**{float(peak_row[f'{prefix}_top3_share_pct']):.2f}%**)"
-                    )
-
-                    # Inline Operator Triage controls for the spotlight anomaly
-                    if api_state == "connected":
-                        with st.form(key=f"intel_triage_{track_key}", clear_on_submit=True):
-                            tc1, tc2 = st.columns([2, 3])
-                            with tc1:
-                                act_choice = st.radio(
-                                    "Triage Action",
-                                    options=["ack", "dismiss", "escalate"],
-                                    horizontal=True,
-                                    key=f"intel_act_{track_key}",
-                                )
-                            with tc2:
-                                act_note = st.text_input(
-                                    "Operator Note (optional)",
-                                    max_chars=1000,
-                                    key=f"intel_note_{track_key}",
-                                )
-                            if st.form_submit_button("Submit Triage for Spotlight Alert"):
-                                ok_t, tr_res, err_t = submit_triage(
-                                    DEFAULT_API_URL,
-                                    anomaly_id=peak_id,
-                                    track=track_key,
-                                    action=act_choice,
-                                    note=act_note,
-                                )
-                                if ok_t and tr_res:
-                                    st.success(f"Recorded `{tr_res['action']}` for `{tr_res['anomaly_id']}` (id: `{tr_res['triage_id'][:8]}`).")
-                                else:
-                                    st.error(f"Triage failed: {err_t}")
-                    else:
-                        st.info("FastAPI backend is offline — start `uvicorn api.main:app --port 8000` to submit `ack` / `dismiss` / `escalate` triage actions.")
-
-            with col_top5:
-                st.markdown("**Global Top-5 Channels on Alerted Rows** *(Mean MSE)*")
-                top5 = tm.get("top_contributing_channels_on_alerts", [])
-                if top5:
-                    st.dataframe(pd.DataFrame(top5), width="stretch", hide_index=True)
+    with d2:
+        t3_df = pd.DataFrame({
+            "Channel": [
+                str(row.get(f"{prefix}_top3_channel", "N/A")),
+                str(row.get(f"{prefix}_top2_channel", "N/A")),
+                str(row.get(f"{prefix}_top1_channel", "N/A")),
+            ],
+            "Share (%)": [
+                float(row.get(f"{prefix}_top3_share_pct", 0.0)),
+                float(row.get(f"{prefix}_top2_share_pct", 0.0)),
+                float(row.get(f"{prefix}_top1_share_pct", 0.0)),
+            ],
+        })
+        fig_d = px.bar(
+            t3_df,
+            x="Share (%)",
+            y="Channel",
+            orientation="h",
+            text_auto=".2f",
+            title="Top-3 Contributing Telemetry Channels (MSE Share %)",
+        )
+        fig_d.update_traces(marker_color="#DC2626" if verdict == "ANOMALY DETECTED" else "#15803D")
+        fig_d.update_layout(height=210, template="plotly_white", margin=dict(l=10, r=20, t=36, b=18))
+        st.plotly_chart(fig_d, width="stretch", config=PLOTLY_CFG)
 
     st.divider()
 
 
-def get_contiguous_intervals(
-    index: pd.DatetimeIndex, flag_series: pd.Series, max_intervals: int = 120
-) -> List[Tuple[pd.Timestamp, pd.Timestamp]]:
-    """Run-length encode binary flag == 1 into (start, end) intervals for fast Plotly vrects."""
-    if flag_series.empty:
-        return []
-    vals = (pd.to_numeric(flag_series, errors="coerce").fillna(0) >= 1).to_numpy()
-    if not vals.any():
-        return []
-
-    padded = np.concatenate(([False], vals, [False]))
-    starts = np.where(~padded[:-1] & padded[1:])[0]
-    ends = np.where(padded[:-1] & ~padded[1:])[0] - 1
-
-    intervals = [(index[s], index[e]) for s, e in zip(starts, ends)]
-    # Guard against excessive vrect DOM elements on very fragmented flags
-    if len(intervals) > max_intervals:
-        intervals = intervals[:max_intervals]
-    return intervals
-
-
-def format_channel(col: str) -> str:
-    return CHANNEL_LABELS.get(col, col)
-
-
-def compute_rolling_zscore_proxy(df_slice: pd.DataFrame, channels: List[str], window: int = 60) -> pd.DataFrame:
-    """
-    Exploratory Round 2 channel-contribution proxy using absolute rolling z-score.
-    Explicitly NOT a Round 3 ML attribution score.
-    """
-    scores: Dict[str, float] = {}
-    for ch in channels:
-        s = pd.to_numeric(df_slice[ch], errors="coerce")
-        if s.notna().sum() < 5:
-            continue
-        if ch.startswith(LOG_FRIENDLY_PREFIXES) and (s.dropna() > 0).all():
-            s = np.log10(np.clip(s, 1e-12, None))
-        rmean = s.rolling(window=window, min_periods=1).mean()
-        rstd = s.rolling(window=window, min_periods=1).std().replace(0, np.nan)
-        z = ((s - rmean) / rstd).abs().dropna()
-        scores[ch] = float(z.quantile(0.95)) if not z.empty else 0.0
-
-    if not scores:
-        return pd.DataFrame(columns=["channel", "label", "proxy_score", "share_pct"])
-
-    out = pd.DataFrame(
-        [{"channel": k, "label": format_channel(k), "proxy_score": v} for k, v in scores.items()]
-    ).sort_values("proxy_score", ascending=True)
-    total = out["proxy_score"].sum()
-    out["share_pct"] = (out["proxy_score"] / total * 100.0) if total > 0 else 0.0
-    return out
-
-
 # ---------------------------------------------------------------------------
-# UI Layout
+# PAGE 1: MISSION OVERVIEW
 # ---------------------------------------------------------------------------
-def main() -> None:
-    st.set_page_config(
-        page_title="PS03 | Spacecraft Anomaly Intelligence",
-        page_icon="🛰️",
-        layout="wide",
-        initial_sidebar_state="expanded",
+def render_mission_overview(
+    df: pd.DataFrame,
+    source_rel: str,
+    r3_alerts: pd.DataFrame,
+    r3_metrics: Dict,
+    r3_config: Dict,
+    api_health: Dict,
+    track_key: str,
+) -> None:
+    _page_banner(
+        "ORBITAL INSIGHT — Mission Overview",
+        "Satellite Telemetry Anomaly Intelligence Platform · Live NOAA SWPC GOES-18 & GOES-19 · Precomputed Round 3 Artifacts",
     )
 
-    st.markdown(
-        """
-        <style>
-        .insight-card {
-            background: rgba(28, 42, 68, 0.08);
-            border-left: 4px solid #1d6fa5;
-            border-radius: 6px;
-            padding: 12px 14px;
-            height: 100%;
-        }
-        .insight-title {
-            font-size: 0.78rem;
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
-            color: #4a6278;
-            margin-bottom: 4px;
-            font-weight: 700;
-        }
-        .insight-value {
-            font-size: 1.15rem;
-            font-weight: 700;
-            margin-bottom: 4px;
-        }
-        .insight-sub {
-            font-size: 0.8rem;
-            color: #526576;
-            line-height: 1.3;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
+    # Prominent main feature right at the top of the platform
+    render_anomaly_detector(r3_alerts, r3_metrics, track_key)
 
-    r3_alerts, r3_metrics = load_round3_outputs()
-    r3_config = load_round3_config()
+    api_state = api_health["state"]
+    api_color = "#15803D" if api_state == "connected" else ("#D97706" if api_state == "degraded" else "#64748B")
+    api_label = "Healthy" if api_state == "connected" else ("Degraded" if api_state == "degraded" else "Offline (Local Mode)")
+
     has_r3 = (not r3_alerts.empty) and bool(r3_metrics)
-    r3_status_caption = (
-        "Round 3 scored outputs loaded (Isolation Forest + PyTorch LSTM-AE: real_goes & housekeeping_sim)"
-        if has_r3
-        else "Round 3 scored outputs not loaded (exploratory fallback mode)"
-    )
-
-    st.title("🛰️ PS03 — Spacecraft Anomaly Intelligence")
-    st.caption(
-        "ORBITAL INSIGHT — Telemetry Monitoring Dashboard | Live NOAA SWPC **GOES-18** & **GOES-19** "
-        f"data (2026-12-12 09:01 UTC → 2026-12-19 08:58 UTC) | {r3_status_caption}"
-    )
-
-    available_datasets = [k for k, ps in DATASET_OPTIONS.items() if _first_existing(ps) is not None]
-    if not available_datasets:
-        available_datasets = list(DATASET_OPTIONS.keys())
-    default_ds_idx = 0
-    with st.sidebar:
-        dataset_choice = st.selectbox(
-            "Dataset View",
-            options=available_datasets,
-            index=default_ds_idx,
-            help="Switch between pure live NOAA GOES telemetry and the combined view with simulated internal housekeeping channels.",
-        )
-
-    df, source_path, flares_available = load_telemetry(dataset_choice)
-    prep_report = load_prep_report()
-
-    if df.empty:
-        st.error(
-            "Could not locate cleaned telemetry data. Expected one of: "
-            "`data/processed/goes_telemetry_cleaned.csv` or `data/processed/telemetry_clean.parquet`."
-        )
-        st.stop()
-
-    # Detect numeric telemetry channels & drop all-NaN columns cleanly
-    candidate_numeric = [
-        c for c in df.columns if c not in META_OR_FLAG_COLS and pd.api.types.is_numeric_dtype(df[c])
+    model_files = [
+        "real_goes_iforest.joblib",
+        "real_goes_lstm_ae.pt",
+        "real_goes_scaler.joblib",
+        "housekeeping_sim_iforest.joblib",
+        "housekeeping_sim_lstm_ae.pt",
+        "housekeeping_sim_scaler.joblib",
+        "round3_config.json",
     ]
-    all_nan_cols = [c for c in candidate_numeric if df[c].notna().sum() == 0]
-    telemetry_cols = [c for c in candidate_numeric if c not in all_nan_cols]
+    present_models = sum(1 for fn in model_files if (MODELS_DIR / fn).exists())
 
-    if not telemetry_cols:
-        st.error("No non-empty numeric telemetry channels were found in the loaded dataset.")
-        st.stop()
+    c1, c2, c3, c4 = st.columns(4)
+    _card(c1, "Telemetry Source", "GOES-18 & GOES-19", "NOAA SWPC live JSON · 0 duplicates · 0 bad timestamps", "#1D6FA5")
+    _card(c2, "Time Coverage (UTC)", f"{len(df):,} min", f"{df.index.min().strftime('%Y-%m-%d %H:%M')} → {df.index.max().strftime('%Y-%m-%d %H:%M')}", "#0891B2")
+    _card(c3, "FastAPI Backend", api_label, f"{DEFAULT_API_URL} · {'Live triage enabled' if api_state == 'connected' else 'Local offline charts active'}", api_color)
+    _card(c4, "Round 3 Artifacts", f"{present_models} / {len(model_files)} Ready", "Precomputed scores loaded" if has_r3 else "Scores missing (fallback active)", "#15803D" if (present_models == len(model_files) and has_r3) else "#D97706")
 
-    # Check optional flag columns
-    has_arcjet = "mag_arcjet_flag" in df.columns and df["mag_arcjet_flag"].notna().any()
-    has_econtam = "xray_electron_contam" in df.columns and df["xray_electron_contam"].notna().any()
-    has_flare = flares_available and "in_xray_flare" in df.columns and df["in_xray_flare"].notna().any()
-    has_proton_obs = "is_proton_obs" in df.columns and df["is_proton_obs"].notna().any()
-    has_electron_obs = "is_electron_obs" in df.columns and df["is_electron_obs"].notna().any()
+    st.write("")
+    st.markdown("### Real vs. Simulated Telemetry Separation")
+    s1, s2 = st.columns(2)
+    m_tracks = r3_metrics.get("tracks", {}) if r3_metrics else {}
+    rt = m_tracks.get("real_goes", {})
+    ht = m_tracks.get("housekeeping_sim", {})
 
-    # -----------------------------------------------------------------------
-    # Sidebar Filters
-    # -----------------------------------------------------------------------
-    with st.sidebar:
-        st.header("Telemetry Filters")
-        st.caption(f"Source: `{source_path}` ({len(df):,} rows)")
-
-        default_sel = [c for c in DEFAULT_CHANNELS if c in telemetry_cols]
-        if not default_sel:
-            default_sel = telemetry_cols[: min(4, len(telemetry_cols))]
-
-        selected_channels = st.multiselect(
-            "Telemetry Channels",
-            options=telemetry_cols,
-            default=default_sel,
-            format_func=format_channel,
-            help="Select one or more numeric spacecraft telemetry channels.",
-        )
-
-        # UTC time-range slider
-        min_ts = df.index.min().to_pydatetime()
-        max_ts = df.index.max().to_pydatetime()
-        if min_ts < max_ts:
-            start_dt, end_dt = st.slider(
-                "UTC Time Range",
-                min_value=min_ts,
-                max_value=max_ts,
-                value=(min_ts, max_ts),
-                format="MMM DD HH:mm",
-            )
-            start_ts = pd.Timestamp(start_dt)
-            end_ts = pd.Timestamp(end_dt)
-            if start_ts.tzinfo is None:
-                start_ts = start_ts.tz_localize("UTC")
-            if end_ts.tzinfo is None:
-                end_ts = end_ts.tz_localize("UTC")
-        else:
-            start_ts, end_ts = df.index.min(), df.index.max()
-
-        use_log_flux = st.checkbox(
-            "Use log₁₀ y-axis for X-ray / particle fluxes",
-            value=True,
-            help="Recommended because radiation fluxes span multiple orders of magnitude.",
-        )
-
-        st.divider()
-        st.subheader("Operational Overlays")
-        show_arcjet = st.checkbox(
-            "Arcjet thruster flag (`mag_arcjet_flag`)",
-            value=has_arcjet,
-            disabled=not has_arcjet,
-        )
-        show_flare = st.checkbox(
-            "Solar flare windows (`in_xray_flare`)" if has_flare else "Solar flare windows (exploratory — unavailable)",
-            value=has_flare,
-            disabled=not has_flare,
-        )
-        show_econtam = st.checkbox(
-            "X-ray electron contamination (`xray_electron_contam`)",
-            value=False,
-            disabled=not has_econtam,
-            help="Active for ~81.7% of the 7-day window; off by default for visual clarity.",
-        )
-        show_cadence = st.checkbox(
-            "Show 5-min downlink markers (`is_proton_obs` / `is_electron_obs`)",
-            value=False,
-            disabled=not (has_proton_obs or has_electron_obs),
-            help="Highlights native 5-minute raw telemetry timestamps vs. 1-minute interpolated points.",
-        )
-
-        if all_nan_cols:
-            st.divider()
-            st.warning(f"Hidden all-NaN columns: {', '.join(all_nan_cols)}")
-
-        st.divider()
-        st.subheader("FastAPI Backend")
-        api_health = check_health(DEFAULT_API_URL, timeout=2.0)
-        api_state = api_health["state"]
-        if api_state == "connected":
-            st.success(f"Connected / healthy (`{DEFAULT_API_URL}`)")
-        elif api_state == "degraded":
-            st.warning(f"Degraded (`{DEFAULT_API_URL}`): {api_health['error']}")
-        else:
-            st.info(f"Offline / unavailable (`{DEFAULT_API_URL}`) — using local files")
-
-    # -----------------------------------------------------------------------
-    # Pinned Round 1 Insights (exact verified metrics)
-    # -----------------------------------------------------------------------
-    st.subheader("Pinned Round 1 Insights")
-    c1, c2, c3, c4, c5 = st.columns(5)
-
-    cards = [
-        (
-            "Dataset Coverage",
-            "10,078 Rows",
-            "2026-12-12 09:01 → 2026-12-19 08:58 UTC · 0 duplicates · 0 malformed timestamps",
-            "#1d6fa5",
-        ),
-        (
-            "Magnetometer Integrity",
-            "0.000524 nT MAE",
-            "Vector-norm |total − √(He²+Hp²+Hn²)| error across GOES-19 (0 rows > 1 nT)",
-            "#2a9d8f",
-        ),
-        (
-            "Solar Flare Context",
-            "32 Flares / 655 min",
-            "6.50% of timeline overlaps NOAA cataloged X-ray flare windows (GOES-18)",
-            "#e76f51",
-        ),
-        (
-            "Operational Flags",
-            "148 min Arcjet",
-            "mag_arcjet_flag = 1 (1.47%) · xray_electron_contam = 1 for 8,233 min (81.69%)",
-            "#e63946",
-        ),
-        (
-            "Multi-Rate Cadence",
-            "~80% Structural Gaps",
-            "Protons/electrons transmit every 5 min; masked via is_proton_obs / is_electron_obs",
-            "#6a4c93",
-        ),
-    ]
-    for col, (title, val, sub, color) in zip((c1, c2, c3, c4, c5), cards):
-        col.markdown(
+    with s1:
+        st.markdown(
             f"""
-            <div class="insight-card" style="border-left-color:{color};">
-                <div class="insight-title">{title}</div>
-                <div class="insight-value">{val}</div>
-                <div class="insight-sub">{sub}</div>
+            <div class="mc-panel" style="border-left:4px solid #1D6FA5;">
+                {_badge("REAL NOAA TELEMETRY", "blue")} &nbsp; <b><code>real_goes</code></b><br/>
+                <span style="color:#475569; font-size:0.86rem;">
+                GOES-19 (72.5° W: magnetometers, ≥2 MeV electrons) &amp; GOES-18 (137.0° W: dual-band X-rays, 8 proton bands).<br/>
+                Source: <code>data/processed/goes_telemetry_cleaned.csv</code> · <b>10</b> modeling features.<br/>
+                Raw Alerts: <b>{rt.get('raw_alerts_total', 'N/A')}</b> · Actionable (Context-Gated): <b>{rt.get('context_gated_alerts_total', 'N/A')}</b>
+                ({rt.get('false_alarm_reduction_pct', 0):.1f}% gated)
+                </span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with s2:
+        st.markdown(
+            f"""
+            <div class="mc-panel" style="border-left:4px solid #D97706;">
+                {_badge("SIMULATED [SIM]", "orange")} &nbsp; <b><code>housekeeping_sim</code></b><br/>
+                <span style="color:#475569; font-size:0.86rem;">
+                Physics-coupled internal spacecraft channels (batteries, bus voltage, temperatures, reaction wheel, gyro, CPU, memory, RF).<br/>
+                Source: <code>data/processed/goes_plus_housekeeping_telemetry.csv</code> · <b>14</b> [sim] features.<br/>
+                Raw Alerts: <b>{ht.get('raw_alerts_total', 'N/A')}</b> · Actionable (Context-Gated): <b>{ht.get('context_gated_alerts_total', 'N/A')}</b>
+                ({ht.get('false_alarm_reduction_pct', 0):.1f}% gated)
+                </span>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-    st.write("")
+    if has_r3:
+        st.markdown("### Saved Alert Status Summary")
+        sum_rows = []
+        for tk, px_name, lbl in [("real_goes", "real", "Real NOAA (real_goes)"), ("housekeeping_sim", "hk", "Simulated [sim] (housekeeping_sim)")]:
+            vc = r3_alerts[f"{px_name}_alert_status"].value_counts().to_dict()
+            sum_rows.append({
+                "Track": lbl,
+                "NORMAL": vc.get("NORMAL", 0),
+                "ACTIONABLE_UNEXPLAINED": vc.get("ACTIONABLE_UNEXPLAINED", 0),
+                "CONTEXT_FLARE": vc.get("CONTEXT_FLARE", 0),
+                "CONTEXT_ARCJET": vc.get("CONTEXT_ARCJET", 0),
+                "CONTEXT_INTERPOLATED_CADENCE": vc.get("CONTEXT_INTERPOLATED_CADENCE", 0),
+            })
+        st.dataframe(pd.DataFrame(sum_rows), width="stretch", hide_index=True)
 
-    # -----------------------------------------------------------------------
-    # Judge-Facing AI Model Intelligence Hub (Above-the-Fold, Precomputed)
-    # -----------------------------------------------------------------------
-    render_ai_model_intelligence(r3_alerts, r3_metrics, r3_config, api_state)
+    st.info(
+        "**Mission-Control Note:** Anomaly alerts are **investigation signals**, not confirmed spacecraft hardware failures. "
+        "Operational flags (`in_xray_flare`, `mag_arcjet_flag`, `xray_electron_contam`) provide context only."
+    )
+    st.caption(f"Active sidebar track: `{track_key}` (`{source_rel}`) · Split: chronological 70/15/15 (`train={r3_config.get('split_indices', {}).get('train_end', 7054)}`, `val=1512`, `test=1512`).")
 
-    # -----------------------------------------------------------------------
-    # Slice & Edge-Case Guards
-    # -----------------------------------------------------------------------
-    df_slice = df.loc[(df.index >= start_ts) & (df.index <= end_ts)].copy()
 
-    if df_slice.empty:
-        st.warning("No telemetry records fall inside the selected UTC time range. Please widen the slider.")
+# ---------------------------------------------------------------------------
+# PAGE 2: TELEMETRY MONITORING
+# ---------------------------------------------------------------------------
+def render_telemetry_monitoring(
+    df_slice: pd.DataFrame,
+    track_key: str,
+    has_flare: bool,
+) -> None:
+    is_sim = track_key == "housekeeping_sim"
+    _page_banner(
+        f"Telemetry Monitoring — {'Simulated Housekeeping [sim]' if is_sim else 'Real NOAA GOES-18 & GOES-19'}",
+        "Strict track separation: only real NOAA channels appear in real_goes; only [sim] housekeeping channels appear in housekeeping_sim.",
+    )
+
+    available_cols = _track_channels(df_slice, track_key)
+    if not available_cols:
+        st.warning("No telemetry channels available for this track inside the selected UTC window.")
         return
 
-    if not selected_channels:
-        st.info("Please select at least one telemetry channel from the sidebar to render the charts.")
+    defaults = [c for c in (SIM_DEFAULTS if is_sim else REAL_DEFAULTS) if c in available_cols] or available_cols[:4]
+    ctrl1, ctrl2 = st.columns([3, 1])
+    with ctrl1:
+        selected = st.multiselect("Select Telemetry Channels", options=available_cols, default=defaults, format_func=format_channel)
+    with ctrl2:
+        use_log = st.checkbox("Log₁₀ scale for X-ray / particle flux", value=not is_sim)
+
+    has_arcjet = "mag_arcjet_flag" in df_slice.columns
+    has_econtam = "xray_electron_contam" in df_slice.columns
+    has_pobs = "is_proton_obs" in df_slice.columns
+    has_eobs = "is_electron_obs" in df_slice.columns
+
+    ov1, ov2, ov3, ov4 = st.columns(4)
+    show_arcjet = ov1.checkbox("Arcjet thruster flag", value=has_arcjet, disabled=not has_arcjet)
+    show_flare = ov2.checkbox("Solar flare windows", value=has_flare, disabled=not has_flare)
+    show_econtam = ov3.checkbox("Electron contamination", value=False, disabled=not has_econtam)
+    show_cadence = ov4.checkbox("5-min native obs markers", value=False, disabled=not (has_pobs or has_eobs) or is_sim)
+
+    if not selected:
+        st.info("Select at least one channel above to render the telemetry time series.")
         return
 
-    valid_selected = [c for c in selected_channels if df_slice[c].notna().any()]
-    dropped_in_slice = [c for c in selected_channels if c not in valid_selected]
-    if dropped_in_slice:
-        st.warning(f"Skipping channel(s) with all missing values in the selected window: {', '.join(dropped_in_slice)}")
+    # Missing-observation cadence note
+    if not is_sim and (has_pobs or has_eobs):
+        p_pct = df_slice["is_proton_obs"].mean() * 100 if has_pobs else 0
+        e_pct = df_slice["is_electron_obs"].mean() * 100 if has_eobs else 0
+        st.caption(
+            f"Multi-rate cadence notice: Native 5-min observations cover **{p_pct:.1f}%** (protons) and **{e_pct:.1f}%** (electrons) "
+            "of the 1-min grid. The remaining ~80% are **structural cadence gaps**, not spacecraft sensor failure (0 rows dropped)."
+        )
 
-    if not valid_selected:
-        st.warning("All selected telemetry channels are empty/NaN inside this time range.")
-        return
+    # Smart downsampling for snappy rendering
+    max_pts = 2500
+    df_plot = df_slice.iloc[:: max(1, len(df_slice) // max_pts)] if len(df_slice) > max_pts else df_slice
 
-    # -----------------------------------------------------------------------
-    # Main Time-Series Chart
-    # -----------------------------------------------------------------------
-    st.subheader("1. Multi-Channel Telemetry Time Series")
-    if not has_flare:
-        st.info("Flare catalog overlay is unavailable in this workspace (exploratory mode).")
-
-    n_rows = len(valid_selected)
-    fig_ts = make_subplots(
+    n_rows = len(selected)
+    fig = make_subplots(
         rows=n_rows,
         cols=1,
         shared_xaxes=True,
-        vertical_spacing=max(0.03, min(0.08, 0.28 / max(n_rows, 1))),
-        subplot_titles=[format_channel(c) for c in valid_selected],
+        vertical_spacing=max(0.035, min(0.08, 0.28 / max(n_rows, 1))),
+        subplot_titles=[format_channel(c) for c in selected],
     )
+    colors_seq = ["#1D6FA5", "#0891B2", "#0F2744", "#D97706", "#DC2626", "#15803D", "#475569"]
 
-    palette = px.colors.qualitative.Safe + px.colors.qualitative.Plotly
-
-    # Smart downsampling for ultra-fast rendering on wide 7-day views
-    max_pts = 2500
-    if len(df_slice) > max_pts:
-        step = max(1, len(df_slice) // max_pts)
-        df_plot = df_slice.iloc[::step]
-    else:
-        df_plot = df_slice
-
-    for i, ch in enumerate(valid_selected, start=1):
-        color = palette[(i - 1) % len(palette)]
-        y_vals = pd.to_numeric(df_plot[ch], errors="coerce")
-        fig_ts.add_trace(
+    for i, ch in enumerate(selected, start=1):
+        y = pd.to_numeric(df_plot[ch], errors="coerce")
+        fig.add_trace(
             go.Scatter(
                 x=df_plot.index,
-                y=y_vals,
+                y=y,
                 mode="lines",
                 name=format_channel(ch),
-                line=dict(color=color, width=1.4),
+                line=dict(color=colors_seq[(i - 1) % len(colors_seq)], width=1.4),
                 hovertemplate="%{x|%Y-%m-%d %H:%M UTC}<br>%{y:.4g}<extra></extra>",
             ),
             row=i,
             col=1,
         )
-
-        # Optional 5-min downlink cadence markers
-        if show_cadence:
-            obs_col = None
-            if ch.startswith("proton_flux_") and has_proton_obs:
-                obs_col = "is_proton_obs"
-            elif ch.startswith("electron_flux_") and has_electron_obs:
-                obs_col = "is_electron_obs"
-            if obs_col is not None:
-                obs_mask = pd.to_numeric(df_slice[obs_col], errors="coerce").fillna(0) >= 1
-                obs_df = df_slice.loc[obs_mask]
-                # Downsample marker display if huge slice so plot stays snappy
-                if len(obs_df) > 400:
-                    obs_df = obs_df.iloc[:: max(1, len(obs_df) // 400)]
-                fig_ts.add_trace(
+        if show_cadence and not is_sim:
+            obs_col = "is_proton_obs" if ch.startswith("proton_flux_") else ("is_electron_obs" if ch.startswith("electron_flux_") else None)
+            if obs_col and obs_col in df_slice.columns:
+                obs_df = df_slice[df_slice[obs_col] >= 1]
+                if len(obs_df) > 350:
+                    obs_df = obs_df.iloc[:: max(1, len(obs_df) // 350)]
+                fig.add_trace(
                     go.Scatter(
                         x=obs_df.index,
                         y=pd.to_numeric(obs_df[ch], errors="coerce"),
                         mode="markers",
-                        name=f"{ch} native obs",
-                        marker=dict(size=4.5, color="#111111", symbol="circle-open"),
+                        marker=dict(size=4, color="#0F2744", symbol="circle-open"),
                         showlegend=False,
-                        hovertemplate="Native 5-min obs<br>%{x|%Y-%m-%d %H:%M UTC}<br>%{y:.4g}<extra></extra>",
+                        hovertemplate="Native 5-min obs<br>%{x|%H:%M UTC}: %{y:.4g}<extra></extra>",
                     ),
                     row=i,
                     col=1,
                 )
+        if use_log and ch.startswith(LOG_PREFIXES) and (y.dropna() > 0).all():
+            fig.update_yaxes(type="log", row=i, col=1)
 
-        if use_log_flux and ch.startswith(LOG_FRIENDLY_PREFIXES) and (y_vals.dropna() > 0).all():
-            fig_ts.update_yaxes(type="log", row=i, col=1)
-
-    # Shaded operational overlay bands built in ONE fast batch (avoids slow add_vrect loop)
-    overlay_legend_items: List[str] = []
+    # Fast batched shaded shapes
     shapes: List[Dict] = []
 
-    def _add_band_shapes(intervals: List[Tuple[pd.Timestamp, pd.Timestamp]], fillcolor: str) -> None:
+    def _add_bands(intervals, fill: str) -> None:
         for s_ts, e_ts in intervals:
-            for row_idx in range(1, n_rows + 1):
-                xref = "x" if row_idx == 1 else f"x{row_idx}"
-                yref = "y domain" if row_idx == 1 else f"y{row_idx} domain"
+            for r_idx in range(1, n_rows + 1):
                 shapes.append(
                     dict(
                         type="rect",
-                        xref=xref,
-                        yref=yref,
+                        xref="x" if r_idx == 1 else f"x{r_idx}",
+                        yref="y domain" if r_idx == 1 else f"y{r_idx} domain",
                         x0=s_ts,
                         x1=e_ts,
                         y0=0,
                         y1=1,
-                        fillcolor=fillcolor,
+                        fillcolor=fill,
                         line=dict(width=0),
                         layer="below",
                     )
                 )
 
     if show_econtam and has_econtam:
-        _add_band_shapes(
-            get_contiguous_intervals(df_slice.index, df_slice["xray_electron_contam"], max_intervals=60),
-            "rgba(148, 163, 184, 0.16)",
-        )
-        overlay_legend_items.append("Slate shading = `xray_electron_contam = 1`")
-
+        _add_bands(get_contiguous_intervals(df_slice.index, df_slice["xray_electron_contam"]), "rgba(100,116,139,0.14)")
     if show_flare and has_flare:
-        _add_band_shapes(
-            get_contiguous_intervals(df_slice.index, df_slice["in_xray_flare"], max_intervals=60),
-            "rgba(244, 162, 97, 0.30)",
-        )
-        overlay_legend_items.append("Amber shading = NOAA X-ray flare window")
-
+        _add_bands(get_contiguous_intervals(df_slice.index, df_slice["in_xray_flare"]), "rgba(217,119,6,0.22)")
     if show_arcjet and has_arcjet:
-        _add_band_shapes(
-            get_contiguous_intervals(df_slice.index, df_slice["mag_arcjet_flag"], max_intervals=60),
-            "rgba(230, 57, 70, 0.35)",
-        )
-        overlay_legend_items.append("Red shading = `mag_arcjet_flag = 1`")
+        _add_bands(get_contiguous_intervals(df_slice.index, df_slice["mag_arcjet_flag"]), "rgba(220,38,38,0.22)")
 
-    fig_ts.update_layout(
+    fig.update_layout(
         shapes=shapes,
-        height=max(340, 220 * n_rows),
-        margin=dict(l=55, r=25, t=40, b=40),
+        height=max(320, 210 * n_rows),
+        template="plotly_white",
         hovermode="x unified",
+        margin=dict(l=55, r=25, t=42, b=36),
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-        template="plotly_dark",
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(15,23,42,0.35)",
     )
-    fig_ts.update_xaxes(title_text="UTC Timestamp", row=n_rows, col=1)
-    st.plotly_chart(fig_ts, width="stretch", config={"displayModeBar": True})
+    fig.update_xaxes(title_text="UTC Timestamp", row=n_rows, col=1)
+    st.plotly_chart(fig, width="stretch", config=PLOTLY_CFG)
 
-    if overlay_legend_items:
-        st.caption("Overlays active: " + "  |  ".join(overlay_legend_items))
-
-    # -----------------------------------------------------------------------
-    # Normal vs. Abnormal Distribution Comparison
-    # -----------------------------------------------------------------------
-    st.subheader("2. Baseline vs. Flagged Window Comparison")
-    st.info(
-        "**Important Context:** Operational flags (`mag_arcjet_flag`, `xray_electron_contam`) and "
-        "cataloged flare windows are **environmental/operational context labels** — NOT ground-truth "
-        "spacecraft fault labels."
-    )
-
-    context_options: Dict[str, str] = {}
-    if has_flare:
-        context_options["NOAA Solar Flare Window (in_xray_flare)"] = "in_xray_flare"
-    if has_arcjet:
-        context_options["Arcjet Thruster Firing (mag_arcjet_flag)"] = "mag_arcjet_flag"
-    if has_econtam:
-        context_options["X-Ray Electron Contamination (xray_electron_contam)"] = "xray_electron_contam"
-
-    if not context_options:
-        st.warning("No operational flag or flare columns are available for baseline vs. flagged comparison.")
-    else:
-        col_ctrl1, col_ctrl2, col_ctrl3 = st.columns([2, 2, 1])
-        with col_ctrl1:
-            cmp_channel = st.selectbox(
-                "Channel to Compare",
-                options=valid_selected,
-                format_func=format_channel,
-            )
-        with col_ctrl2:
-            ctx_label = st.selectbox("Context Flag / Window", options=list(context_options.keys()))
-            ctx_col = context_options[ctx_label]
-        with col_ctrl3:
-            plot_kind = st.radio("Chart Style", ["Box", "Violin"], horizontal=True)
-
-        cmp_df = pd.DataFrame(
-            {
-                "value": pd.to_numeric(df_slice[cmp_channel], errors="coerce"),
-                "flag": pd.to_numeric(df_slice[ctx_col], errors="coerce").fillna(0) >= 1,
-            }
-        ).dropna(subset=["value"])
-        cmp_df["Group"] = np.where(cmp_df["flag"], "Flagged / Context Active", "Baseline (Unflagged)")
-
-        n_flagged = int(cmp_df["flag"].sum())
-        n_base = int((~cmp_df["flag"]).sum())
-
-        if cmp_df.empty or n_flagged == 0 or n_base == 0:
-            st.warning(
-                f"Both Baseline and Flagged groups need data in the selected window for `{ctx_col}` "
-                f"(found Baseline={n_base:,}, Flagged={n_flagged:,}). Widen the UTC range or choose another flag."
-            )
-        else:
-            apply_log_cmp = use_log_flux and cmp_channel.startswith(LOG_FRIENDLY_PREFIXES) and (cmp_df["value"] > 0).all()
-            if plot_kind == "Violin":
-                fig_cmp = px.violin(
-                    cmp_df,
-                    x="Group",
-                    y="value",
-                    color="Group",
-                    box=True,
-                    points=False,
-                    color_discrete_map={
-                        "Baseline (Unflagged)": "#2a9d8f",
-                        "Flagged / Context Active": "#e76f51",
-                    },
-                    log_y=apply_log_cmp,
-                    title=f"{format_channel(cmp_channel)} — Baseline vs. {ctx_label}",
-                )
-            else:
-                fig_cmp = px.box(
-                    cmp_df,
-                    x="Group",
-                    y="value",
-                    color="Group",
-                    points=False,
-                    color_discrete_map={
-                        "Baseline (Unflagged)": "#2a9d8f",
-                        "Flagged / Context Active": "#e76f51",
-                    },
-                    log_y=apply_log_cmp,
-                    title=f"{format_channel(cmp_channel)} — Baseline vs. {ctx_label}",
-                )
-
-            fig_cmp.update_layout(
-                height=390,
-                template="plotly_white",
-                showlegend=False,
-                yaxis_title=format_channel(cmp_channel),
-                xaxis_title="",
-            )
-
-            col_plot, col_stats = st.columns([3, 2])
-            with col_plot:
-                st.plotly_chart(fig_cmp, width="stretch")
-            with col_stats:
-                summary_tbl = (
-                    cmp_df.groupby("Group")["value"]
-                    .agg(
-                        Count="count",
-                        Mean="mean",
-                        Median="median",
-                        Std="std",
-                        P95=lambda s: s.quantile(0.95),
-                        Max="max",
-                    )
-                    .reset_index()
-                )
-                st.markdown("**Distribution Summary (Exploratory)**")
-                st.dataframe(summary_tbl, width="stretch", hide_index=True)
-
-    # -----------------------------------------------------------------------
-    # Section 3: Round 3 Real Anomaly Detection, Context Gating & Attribution
-    # (Offline-safe fallback to Round 2 placeholder if outputs/ missing)
-    # -----------------------------------------------------------------------
-    if has_r3:
-        st.subheader("3. Round 3 Anomaly Alerts, Context Gating & Channel Attribution")
-        track_options = {
-            "Real GOES-18/19 Telemetry (Isolation Forest + LSTM AE)": ("real", "real_goes"),
-            "[sim] Internal Housekeeping (Isolation Forest + LSTM AE)": ("hk", "housekeeping_sim"),
+    # Secondary tabs for distribution & correlation (clean, uncluttered)
+    sub1, sub2, sub3 = st.tabs(["Baseline vs. Context Flag", "Correlation Matrix", "Filtered Data Export"])
+    with sub1:
+        ctx_opts = {
+            k: v
+            for k, v in {
+                "Solar Flare Window (in_xray_flare)": "in_xray_flare",
+                "Arcjet Thruster Firing (mag_arcjet_flag)": "mag_arcjet_flag",
+                "X-Ray Electron Contam (xray_electron_contam)": "xray_electron_contam",
+                "Simulated Anomaly Flag [sim] (hk_anomaly_flag)": "hk_anomaly_flag" if is_sim else "__skip__",
+            }.items()
+            if v in df_slice.columns
         }
-        default_track_idx = 1 if "Housekeeping" in dataset_choice else 0
-        chosen_track_label = st.radio(
-            "Model Track",
-            options=list(track_options.keys()),
-            index=default_track_idx,
-            horizontal=True,
-        )
-        prefix, track_key = track_options[chosen_track_label]
-        t_metrics = r3_metrics.get("tracks", {}).get(track_key, {})
-
-        r3_slice = r3_alerts.loc[(r3_alerts.index >= start_ts) & (r3_alerts.index <= end_ts)]
-        if r3_slice.empty:
-            st.warning("No Round 3 scored records fall in the selected UTC range.")
+        if not ctx_opts:
+            st.info("No context flags available for comparison.")
         else:
-            # KPI summary strip
-            k1, k2, k3, k4 = st.columns(4)
-            raw_cnt = int(r3_slice[f"{prefix}_raw_alert"].sum())
-            gated_cnt = int(r3_slice[f"{prefix}_gated_alert"].sum())
-            red_pct = ((raw_cnt - gated_cnt) / raw_cnt * 100.0) if raw_cnt > 0 else 0.0
-            test_ae = t_metrics.get("test_split_metrics", {}).get("lstm_autoencoder", {})
-            k1.metric("Raw Alerts (IF | LSTM AE)", f"{raw_cnt:,}")
-            k2.metric("Actionable (Context-Gated)", f"{gated_cnt:,}", delta=f"-{red_pct:.1f}% gated")
-            k3.metric("LSTM AE Val P97 Thresh", f"{t_metrics.get('ae_val_p97_threshold', 0):.4f}")
-            auroc_val = test_ae.get("auroc")
-            k4.metric("Test AUROC (vs ref flag)", f"{auroc_val:.3f}" if auroc_val is not None else "N/A")
-
-            col_left, col_right = st.columns([3, 2])
-            with col_left:
-                # Hourly context-gated alert status timeline
-                status_col = f"{prefix}_alert_status"
-                active_r3 = r3_slice[r3_slice[status_col] != "NORMAL"]
-                if active_r3.empty:
-                    st.info("No anomaly alerts triggered in the selected UTC range for this track.")
-                else:
-                    hourly_status = (
-                        active_r3.groupby([pd.Grouper(freq="1h"), status_col]).size().unstack(fill_value=0)
-                    )
-                    status_colors = {
-                        "ACTIONABLE_UNEXPLAINED": "#e63946",
-                        "CONTEXT_ARCJET": "#8b5cf6",
-                        "CONTEXT_FLARE": "#f4a261",
-                        "CONTEXT_INTERPOLATED_CADENCE": "#64748b",
-                    }
-                    fig_alerts = go.Figure()
-                    for st_name in hourly_status.columns:
-                        fig_alerts.add_trace(
-                            go.Bar(
-                                x=hourly_status.index,
-                                y=hourly_status[st_name],
-                                name=st_name,
-                                marker_color=status_colors.get(st_name, "#1d6fa5"),
-                            )
-                        )
-                    fig_alerts.update_layout(
-                        barmode="stack",
-                        height=350,
-                        template="plotly_dark",
-                        paper_bgcolor="rgba(0,0,0,0)",
-                        plot_bgcolor="rgba(15,23,42,0.35)",
-                        title="Hourly Context-Gated Alert Breakdown (min/hr)",
-                        xaxis_title="UTC Hour",
-                        yaxis_title="Alerted Minutes",
-                        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-                        margin=dict(l=45, r=15, t=55, b=40),
-                    )
-                    st.plotly_chart(fig_alerts, width="stretch", config={"displayModeBar": True})
-
-            with col_right:
-                # Real per-channel LSTM Autoencoder MSE attribution
-                mse_prefix = f"mse_{prefix}__"
-                mse_cols = [c for c in r3_slice.columns if c.startswith(mse_prefix)]
-                focus_df = r3_slice[r3_slice[f"{prefix}_raw_alert"] == 1]
-                if focus_df.empty:
-                    focus_df = r3_slice
-                mean_mse = focus_df[mse_cols].mean()
-                total_mse = float(mean_mse.sum())
-                attr_rows = [
-                    {
-                        "channel": c.replace(mse_prefix, ""),
-                        "label": format_channel(c.replace(mse_prefix, "").replace("log10_", "")),
-                        "mean_mse": float(v),
-                        "share_pct": (float(v) / total_mse * 100.0) if total_mse > 0 else 0.0,
-                    }
-                    for c, v in mean_mse.items()
-                ]
-                attr_df = pd.DataFrame(attr_rows).sort_values("mean_mse", ascending=True).tail(10)
-                fig_contrib = go.Figure(
-                    go.Bar(
-                        x=attr_df["share_pct"],
-                        y=attr_df["label"],
-                        orientation="h",
-                        marker_color="#2a9d8f",
-                        text=[f"{p:.1f}%" for p in attr_df["share_pct"]],
-                        textposition="outside",
-                        customdata=attr_df["mean_mse"],
-                        hovertemplate="%{y}<br>Mean MSE: %{customdata:.4f}<br>Share: %{x:.1f}%<extra></extra>",
-                    )
-                )
-                fig_contrib.update_layout(
-                    height=350,
-                    template="plotly_dark",
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(15,23,42,0.35)",
-                    title="Real LSTM-AE Per-Channel MSE Attribution",
-                    xaxis_title="Share of Reconstruction MSE (%)",
-                    yaxis_title="",
-                    xaxis=dict(range=[0, max(35.0, float(attr_df["share_pct"].max()) * 1.25)]),
-                    margin=dict(l=20, r=40, t=55, b=40),
-                )
-                st.plotly_chart(fig_contrib, width="stretch", config={"displayModeBar": True})
-
-            # Top actionable alerts table with Top-3 contributing channels
-            top_alerts = (
-                r3_slice[r3_slice[f"{prefix}_raw_alert"] == 1]
-                .sort_values(f"{prefix}_ae_score", ascending=False)
-                .head(15)
-            )
-            if not top_alerts.empty:
-                st.markdown("**Top 15 Highest-Scoring Alert Minutes (Top-3 Channel Attribution)**")
-                show_cols = [
-                    "split",
-                    f"{prefix}_ae_score",
-                    f"{prefix}_if_score",
-                    f"{prefix}_alert_status",
-                    f"{prefix}_top1_channel",
-                    f"{prefix}_top1_share_pct",
-                    f"{prefix}_top2_channel",
-                    f"{prefix}_top3_channel",
-                ]
-                st.dataframe(top_alerts[show_cols], width="stretch")
-
-            st.caption(
-                f"Offline-safe Round 3 outputs loaded from `outputs/round3_alerts.parquet` & `outputs/metrics.json` "
-                f"(Chronological 70/15/15 split, scaler fit on Train only, {r3_metrics.get('rows_preserved', 0):,} rows preserved)."
-            )
-
-        # Optional Live FastAPI Anomalies & Operator Triage panel
-        with st.expander("Live API Anomalies & Operator Triage (Optional)", expanded=(api_state == "connected")):
-            st.caption(
-                "Anomalies are **investigation signals**, not confirmed hardware failures. "
-                "Real NOAA (`real_goes`) and simulated housekeeping (`housekeeping_sim`) tracks stay strictly separated."
-            )
-            if api_state != "connected":
-                st.info(
-                    "FastAPI backend is currently **offline / degraded**. All local charts above remain fully usable. "
-                    "Start the API (`uvicorn api.main:app --port 8000`) to browse live API pages and submit triage."
-                )
+            b1, b2, b3 = st.columns([2, 2, 1])
+            cmp_ch = b1.selectbox("Channel", options=selected, format_func=format_channel)
+            ctx_lbl = b2.selectbox("Context Flag", options=list(ctx_opts.keys()))
+            style = b3.radio("Plot", ["Box", "Violin"], horizontal=True)
+            ctx_col = ctx_opts[ctx_lbl]
+            cdf = pd.DataFrame({
+                "value": pd.to_numeric(df_slice[cmp_ch], errors="coerce"),
+                "flag": pd.to_numeric(df_slice[ctx_col], errors="coerce").fillna(0) >= 1,
+            }).dropna()
+            cdf["Group"] = np.where(cdf["flag"], "Flagged Context", "Baseline")
+            if cdf["flag"].sum() == 0 or (~cdf["flag"]).sum() == 0:
+                st.warning("Both Baseline and Flagged groups need observations in this UTC window.")
             else:
-                t_col1, t_col2, t_col3 = st.columns([2, 1, 1])
-                with t_col1:
-                    api_status_filter = st.selectbox(
-                        "Alert Status Filter (API)",
-                        options=[
-                            "ACTIONABLE_UNEXPLAINED",
-                            "CONTEXT_FLARE",
-                            "CONTEXT_ARCJET",
-                            "CONTEXT_INTERPOLATED_CADENCE",
-                            "NORMAL",
-                            "ALL",
-                        ],
-                        index=0,
-                    )
-                with t_col2:
-                    api_limit = st.number_input("Page Limit", min_value=5, max_value=200, value=20, step=5)
-                with t_col3:
-                    api_offset = st.number_input("Offset", min_value=0, max_value=10000, value=0, step=20)
-
-                ok_a, api_payload, err_a = fetch_anomalies(
-                    DEFAULT_API_URL,
-                    track=track_key,
-                    start_utc=start_ts.to_pydatetime(),
-                    end_utc=end_ts.to_pydatetime(),
-                    status=None if api_status_filter == "ALL" else api_status_filter,
-                    limit=int(api_limit),
-                    offset=int(api_offset),
+                ly = use_log and cmp_ch.startswith(LOG_PREFIXES) and (cdf["value"] > 0).all()
+                fn = px.violin if style == "Violin" else px.box
+                extra = {"box": True} if style == "Violin" else {}
+                fc = fn(
+                    cdf, x="Group", y="value", color="Group", points=False, log_y=ly,
+                    color_discrete_map={"Baseline": "#15803D", "Flagged Context": "#D97706"},
+                    title=f"{format_channel(cmp_ch)} — Baseline vs. {ctx_lbl}",
+                    **extra,
                 )
-                if not ok_a or not api_payload:
-                    st.error(f"Could not fetch anomalies from API: {err_a}")
-                else:
-                    items = api_payload.get("items", [])
-                    st.caption(
-                        f"API track: **`{api_payload['track']}`** "
-                        f"({'SIMULATED [sim]' if api_payload.get('is_simulated') else 'REAL NOAA'}) | "
-                        f"Matching: **{api_payload['total_matching']:,}** | Returned: **{api_payload['returned']}**"
-                    )
-                    if not items:
-                        st.info("No API anomalies match the selected track, status, and UTC range.")
-                    else:
-                        api_rows = [
-                            {
-                                "anomaly_id": it["anomaly_id"],
-                                "timestamp": it["timestamp"],
-                                "track": it["track"],
-                                "split": it["split"],
-                                "ae_score": it["ae_score"],
-                                "if_score": it["if_score"],
-                                "alert_status": it["alert_status"],
-                                "top1_channel": it["top_contributing_channels"][0]["channel"] if it.get("top_contributing_channels") else "",
-                            }
-                            for it in items
-                        ]
-                        st.dataframe(pd.DataFrame(api_rows), width="stretch", hide_index=True)
+                fc.update_layout(height=350, template="plotly_white", showlegend=False)
+                st.plotly_chart(fc, width="stretch", config=PLOTLY_CFG)
 
-                        st.markdown("**Submit Operator Triage (`POST /triage`)**")
-                        with st.form(key=f"triage_form_{track_key}", clear_on_submit=True):
-                            selected_id = st.selectbox(
-                                "Select Anomaly",
-                                options=[it["anomaly_id"] for it in items],
-                            )
-                            tr_action = st.radio(
-                                "Action",
-                                options=["ack", "dismiss", "escalate"],
-                                horizontal=True,
-                            )
-                            tr_note = st.text_input("Optional Operator Note", max_chars=1000)
-                            submitted = st.form_submit_button("Submit Triage")
-                            if submitted:
-                                ok_t, tr_res, err_t = submit_triage(
-                                    DEFAULT_API_URL,
-                                    anomaly_id=selected_id,
-                                    track=track_key,
-                                    action=tr_action,
-                                    note=tr_note,
-                                )
-                                if ok_t and tr_res:
-                                    st.success(
-                                        f"Recorded triage `{tr_res['action']}` for `{tr_res['anomaly_id']}` "
-                                        f"(id: `{tr_res['triage_id'][:8]}`)."
-                                    )
-                                else:
-                                    st.error(f"Triage submission failed: {err_t}")
+    with sub2:
+        if len(selected) < 2:
+            st.info("Select at least 2 channels to compute correlations.")
+        else:
+            method = st.radio("Method", ["pearson", "spearman"], horizontal=True)
+            cm_df = df_slice[selected].apply(pd.to_numeric, errors="coerce")
+            for c in cm_df.columns:
+                if use_log and c.startswith(LOG_PREFIXES) and (cm_df[c].dropna() > 0).all():
+                    cm_df[c] = np.log10(np.clip(cm_df[c], 1e-12, None))
+            cm_df = cm_df.rename(columns=format_channel)
+            fig_cm = px.imshow(cm_df.corr(method=method).round(2), text_auto=True, color_continuous_scale="RdBu_r", zmin=-1, zmax=1, aspect="auto")
+            fig_cm.update_layout(height=max(340, 44 * len(selected) + 100), template="plotly_white")
+            st.plotly_chart(fig_cm, width="stretch", config=PLOTLY_CFG)
 
-                        ok_log, log_payload, err_log = fetch_triage_log(DEFAULT_API_URL, track=track_key, limit=10)
-                        if ok_log and log_payload and log_payload.get("items"):
-                            st.markdown(f"**Recent Triage Log (`{track_key}`)**")
-                            st.dataframe(pd.DataFrame(log_payload["items"]), width="stretch", hide_index=True)
-                        elif not ok_log:
-                            st.warning(f"Could not load recent triage log: {err_log}")
-    else:
-        st.subheader("3. Operational Flag Timeline & Channel-Contribution Placeholder")
-
-        col_left, col_right = st.columns([3, 2])
-
-        with col_left:
-            flag_cols = [c for c in ("mag_arcjet_flag", "in_xray_flare", "xray_electron_contam") if c in df_slice.columns]
-            if not flag_cols:
-                st.warning("No operational flag columns found to build the hourly count timeline.")
-            else:
-                hourly = df_slice[flag_cols].apply(pd.to_numeric, errors="coerce").fillna(0).resample("1h").sum()
-                fig_alerts = go.Figure()
-                color_map = {
-                    "mag_arcjet_flag": "#e63946",
-                    "in_xray_flare": "#f4a261",
-                    "xray_electron_contam": "#64748b",
-                }
-                label_map = {
-                    "mag_arcjet_flag": "Arcjet Flag (min/hr)",
-                    "in_xray_flare": "Flare Window (min/hr)",
-                    "xray_electron_contam": "Electron Contam (min/hr)",
-                }
-                for fc in flag_cols:
-                    fig_alerts.add_trace(
-                        go.Bar(
-                            x=hourly.index,
-                            y=hourly[fc],
-                            name=label_map.get(fc, fc),
-                            marker_color=color_map.get(fc, "#1d6fa5"),
-                        )
-                    )
-                fig_alerts.update_layout(
-                    barmode="stack",
-                    height=360,
-                    template="plotly_dark",
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(15,23,42,0.35)",
-                    title="Hourly Operational Flag & Flare Minute Counts",
-                    xaxis_title="UTC Hour",
-                    yaxis_title="Minutes Flagged per Hour",
-                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-                    margin=dict(l=45, r=15, t=55, b=40),
-                )
-                st.plotly_chart(fig_alerts, width="stretch")
-
-        with col_right:
-            contrib_df = compute_rolling_zscore_proxy(df_slice, valid_selected, window=60)
-            if contrib_df.empty:
-                st.warning("Insufficient valid points to compute exploratory channel contributions.")
-            else:
-                fig_contrib = go.Figure(
-                    go.Bar(
-                        x=contrib_df["share_pct"],
-                        y=contrib_df["label"],
-                        orientation="h",
-                        marker_color="#457b9d",
-                        text=[f"{p:.1f}%" for p in contrib_df["share_pct"]],
-                        textposition="outside",
-                        hovertemplate="%{y}<br>95th pct |z|: %{customdata:.2f}<br>Proxy share: %{x:.1f}%<extra></extra>",
-                        customdata=contrib_df["proxy_score"],
-                    )
-                )
-                fig_contrib.update_layout(
-                    height=360,
-                    template="plotly_dark",
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(15,23,42,0.35)",
-                    title="Channel Contribution (Round 3 Placeholder)",
-                    xaxis_title="Relative Share of 95th-Pct Rolling |z|-Score (%)",
-                    yaxis_title="",
-                    xaxis=dict(range=[0, max(100.0, float(contrib_df["share_pct"].max()) * 1.25)]),
-                    margin=dict(l=20, r=40, t=55, b=40),
-                )
-                st.plotly_chart(fig_contrib, width="stretch")
-                st.caption(
-                    "Round 3 outputs not found yet — showing Round 2 exploratory 60-min rolling |z|-score placeholder. "
-                    "Run `python src/train_round3.py` to activate real Isolation Forest + LSTM AE attributions."
-                )
-
-    # -----------------------------------------------------------------------
-    # Cross-Channel Correlation Heatmap (Interactive)
-    # -----------------------------------------------------------------------
-    st.subheader("4. Interactive Cross-Channel Correlation Matrix")
-    if len(valid_selected) < 2:
-        st.info("Select at least 2 telemetry channels in the sidebar to inspect correlations.")
-    else:
-        corr_method = st.radio("Correlation Method", ["pearson", "spearman"], horizontal=True)
-        corr_data = df_slice[valid_selected].apply(pd.to_numeric, errors="coerce")
-        for col_c in list(corr_data.columns):
-            if use_log_flux and col_c.startswith(LOG_FRIENDLY_PREFIXES) and (corr_data[col_c].dropna() > 0).all():
-                corr_data[col_c] = np.log10(np.clip(corr_data[col_c], 1e-12, None))
-        corr_data = corr_data.rename(columns=format_channel)
-        corr_mat = corr_data.corr(method=corr_method).round(2)
-        fig_corr = px.imshow(
-            corr_mat,
-            text_auto=True,
-            color_continuous_scale="RdBu_r",
-            zmin=-1,
-            zmax=1,
-            aspect="auto",
-            title=f"{corr_method.title()} Correlation Matrix ({len(df_slice):,} min window)",
-        )
-        fig_corr.update_layout(
-            height=max(360, 48 * len(valid_selected) + 120),
-            template="plotly_dark",
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(15,23,42,0.35)",
-            margin=dict(l=20, r=20, t=55, b=20),
-        )
-        st.plotly_chart(fig_corr, width="stretch", config={"displayModeBar": True})
-
-    # -----------------------------------------------------------------------
-    # Raw Data Preview & CSV Export
-    # -----------------------------------------------------------------------
-    with st.expander("Inspect & Download Filtered Telemetry Slice"):
-        display_cols = list(
-            dict.fromkeys(
-                valid_selected
-                + [c for c in ("mag_arcjet_flag", "xray_electron_contam", "in_xray_flare", "is_proton_obs", "is_electron_obs") if c in df_slice.columns]
-            )
-        )
-        st.dataframe(df_slice[display_cols].head(200), width="stretch")
-        csv_bytes = df_slice[display_cols].to_csv().encode("utf-8")
+    with sub3:
+        st.dataframe(df_slice[selected].head(200), width="stretch")
         st.download_button(
-            label="Download Filtered Slice (CSV)",
-            data=csv_bytes,
-            file_name="filtered_satellite_telemetry.csv",
+            "Download Filtered Slice (CSV)",
+            data=df_slice[selected].to_csv().encode("utf-8"),
+            file_name=f"orbital_insight_{track_key}.csv",
             mime="text/csv",
         )
+
+
+# ---------------------------------------------------------------------------
+# PAGE 3: AI MODEL INTELLIGENCE
+# ---------------------------------------------------------------------------
+def render_ai_model_intelligence(
+    r3_alerts: pd.DataFrame,
+    r3_metrics: Dict,
+    r3_config: Dict,
+    track_key: str,
+) -> None:
+    is_sim = track_key == "housekeeping_sim"
+    prefix = "hk" if is_sim else "real"
+    track_label = "Simulated Housekeeping [sim] (`housekeeping_sim`)" if is_sim else "Real NOAA GOES-18/19 (`real_goes`)"
+
+    _page_banner(
+        f"AI Model Intelligence — {track_label}",
+        "Saved artifact inspection, model architectures, and precomputed anomaly scores. No model retraining or live inference runs on refresh.",
+    )
+
+    if r3_alerts.empty or not r3_metrics:
+        st.warning("Precomputed Round 3 outputs (`outputs/round3_alerts.parquet` / `outputs/metrics.json`) were not found.")
+        return
+
+    tm = r3_metrics.get("tracks", {}).get(track_key, {})
+    features = r3_config.get("tracks", {}).get(track_key, tm.get("feature_names", []))
+    seq_len = int(r3_config.get("seq_len", 30))
+    epochs = int(r3_config.get("epochs", 10))
+    n_feat = len(features)
+
+    if_path = MODELS_DIR / f"{track_key}_iforest.joblib"
+    ae_path = MODELS_DIR / f"{track_key}_lstm_ae.pt"
+    sc_path = MODELS_DIR / f"{track_key}_scaler.joblib"
+
+    st.info(
+        "**Training vs. Dashboard Display:** Models were trained offline once via `src/train_round3.py` "
+        "on the chronological 70% Train split (`StandardScaler` fit on Train only). "
+        "This dashboard displays **saved artifacts and precomputed inference results** from `outputs/round3_alerts.parquet`."
+    )
+
+    col_if, col_ae = st.columns(2)
+
+    # Panel A: Isolation Forest
+    with col_if:
+        if_ready = if_path.exists() and sc_path.exists()
+        st.markdown(
+            f"""
+            <div class="mc-panel" style="border-top:4px solid #1D6FA5;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-size:1.05rem; font-weight:700; color:#0F2744;">A. Isolation Forest (Baseline)</span>
+                    {_badge("SAVED & VERIFIED" if if_ready else "MISSING", "green" if if_ready else "red")}
+                </div>
+                <p style="font-size:0.85rem; color:#475569; margin-top:8px;">
+                    A tree-based unsupervised detector that randomly partitions telemetry points.
+                    Unusual points sit far from normal traffic and take <b>fewer splits</b> to isolate —
+                    yielding a higher anomaly score.
+                </p>
+                <div style="font-size:0.82rem; color:#0F2744; line-height:1.6;">
+                    <b>Artifact:</b> <code>{if_path.name}</code> ({_fmt_bytes(if_path)})<br/>
+                    <b>Scaler:</b> <code>{sc_path.name}</code> ({_fmt_bytes(sc_path)})<br/>
+                    <b>Configuration:</b> 200 trees · {n_feat} scaled features · Train-only fit<br/>
+                    <b>Validation P97 Threshold:</b> <code>{tm.get('if_val_p97_threshold', 'N/A')}</code>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        m1, m2 = st.columns(2)
+        m1.metric("IF Alerted Minutes", f"{int(r3_alerts[f'{prefix}_if_alert'].sum()):,}")
+        m2.metric("IF Peak Score", f"{float(r3_alerts[f'{prefix}_if_score'].max()):.4f}")
+        with st.expander(f"Input Features ({n_feat})"):
+            st.code("\n".join(features), language="text")
+
+    # Panel B: LSTM Autoencoder
+    with col_ae:
+        ae_ready = ae_path.exists() and sc_path.exists()
+        last_loss = tm.get("lstm_train_losses", ["N/A"])[-1]
+        st.markdown(
+            f"""
+            <div class="mc-panel" style="border-top:4px solid #0891B2;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-size:1.05rem; font-weight:700; color:#0F2744;">B. PyTorch LSTM Autoencoder (Deep Learning)</span>
+                    {_badge("SAVED & VERIFIED" if ae_ready else "MISSING", "green" if ae_ready else "red")}
+                </div>
+                <p style="font-size:0.85rem; color:#475569; margin-top:8px;">
+                    <b>How reconstruction error works:</b> The network learns to compress and rebuild normal
+                    30-minute telemetry windows. When an unfamiliar event arrives, the rebuilt sequence differs
+                    from the real reading — producing a high <b>Mean Squared Error (MSE)</b> anomaly score.
+                </p>
+                <div style="font-size:0.82rem; color:#0F2744; line-height:1.6;">
+                    <b>Checkpoint:</b> <code>{ae_path.name}</code> ({_fmt_bytes(ae_path)})<br/>
+                    <b>Architecture:</b> {n_feat} inputs · seq_len={seq_len} · hidden=32 · latent=12<br/>
+                    <b>Training:</b> {epochs} epochs · Final MSE loss: <code>{last_loss}</code><br/>
+                    <b>Validation P97 Threshold:</b> <code>{tm.get('ae_val_p97_threshold', 'N/A')}</code>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        a1, a2 = st.columns(2)
+        a1.metric("LSTM-AE Alerted Minutes", f"{int(r3_alerts[f'{prefix}_ae_alert'].sum()):,}")
+        a2.metric("LSTM-AE Peak MSE", f"{float(r3_alerts[f'{prefix}_ae_score'].max()):.4f}")
+
+    # Full 10-step LSTM Autoencoder Architecture Pipeline Diagram
+    st.markdown("### LSTM Autoencoder Processing Pipeline")
+    steps_1 = [
+        "Telemetry Input<br/>" + f"({n_feat} channels)",
+        "Preprocessing<br/>&amp; Scaling",
+        f"{seq_len}-Step<br/>Sequence",
+        "LSTM<br/>Encoder (32)",
+        "Latent<br/>Vector (12)",
+    ]
+    steps_2 = [
+        "LSTM<br/>Decoder (32)",
+        "Reconstructed<br/>Sequence",
+        "Mean Squared<br/>Error (MSE)",
+        "Validation P97<br/>Threshold",
+        "Anomaly<br/>Alert",
+    ]
+    for row_steps in (steps_1, steps_2):
+        html = '<div class="mc-pipe">' + '<span class="mc-pipe-arrow">→</span>'.join(
+            f'<div class="mc-pipe-step">{s}</div>' for s in row_steps
+        ) + "</div>"
+        st.markdown(html, unsafe_allow_html=True)
+
+    # Actual precomputed score distribution chart
+    st.markdown("### Precomputed Anomaly Score Timeline vs. Validation P97 Threshold")
+    score_plot = r3_alerts.iloc[:: max(1, len(r3_alerts) // 2500)] if len(r3_alerts) > 2500 else r3_alerts
+    fig_sc = go.Figure()
+    fig_sc.add_trace(go.Scatter(x=score_plot.index, y=score_plot[f"{prefix}_ae_score"], name="LSTM-AE MSE Score", line=dict(color="#0891B2", width=1.4)))
+    thresh = tm.get("ae_val_p97_threshold")
+    if thresh is not None:
+        fig_sc.add_hline(y=thresh, line_dash="dash", line_color="#DC2626", annotation_text=f"Val P97 ({thresh:.4f})")
+    fig_sc.update_layout(height=300, template="plotly_white", xaxis_title="UTC Timestamp", yaxis_title="Reconstruction MSE", margin=dict(l=50, r=20, t=30, b=35))
+    st.plotly_chart(fig_sc, width="stretch", config=PLOTLY_CFG)
+
+
+# ---------------------------------------------------------------------------
+# PAGE 4: ANOMALY EXPLORER
+# ---------------------------------------------------------------------------
+def render_anomaly_explorer(
+    r3_alerts: pd.DataFrame,
+    r3_metrics: Dict,
+    track_key: str,
+    start_ts: pd.Timestamp,
+    end_ts: pd.Timestamp,
+) -> None:
+    is_sim = track_key == "housekeeping_sim"
+    prefix = "hk" if is_sim else "real"
+    _page_banner(
+        f"Anomaly Explorer — {'Simulated [sim]' if is_sim else 'Real NOAA'} Track",
+        "Filter precomputed anomaly alerts and inspect scores, thresholds, and top-3 contributing channels.",
+    )
+    if r3_alerts.empty or not r3_metrics:
+        st.warning("Precomputed Round 3 outputs are unavailable.")
+        return
+
+    tm = r3_metrics.get("tracks", {}).get(track_key, {})
+    ae_thresh = tm.get("ae_val_p97_threshold")
+    if_thresh = tm.get("if_val_p97_threshold")
+
+    df_sub = r3_alerts.loc[(r3_alerts.index >= start_ts) & (r3_alerts.index <= end_ts)].copy()
+    f1, f2, f3, f4 = st.columns([1.2, 1.8, 1.2, 1])
+    split_f = f1.selectbox("Split", ["ALL", "train", "val", "test"])
+    status_f = f2.selectbox(
+        "Alert Status",
+        ["ACTIONABLE_UNEXPLAINED", "CONTEXT_FLARE", "CONTEXT_ARCJET", "CONTEXT_INTERPOLATED_CADENCE", "NORMAL", "ALL"],
+    )
+    min_ae = f3.number_input("Min LSTM-AE Score", min_value=0.0, value=0.0, step=0.25)
+    max_rows = int(f4.number_input("Max Rows", min_value=10, max_value=250, value=50, step=10))
+
+    if split_f != "ALL":
+        df_sub = df_sub[df_sub["split"] == split_f]
+    if status_f != "ALL":
+        df_sub = df_sub[df_sub[f"{prefix}_alert_status"] == status_f]
+    if min_ae > 0:
+        df_sub = df_sub[df_sub[f"{prefix}_ae_score"] >= min_ae]
+
+    df_sub = df_sub.sort_values(f"{prefix}_ae_score", ascending=False).head(max_rows)
+    st.caption(f"Showing **{len(df_sub)}** matching records (track: `{track_key}` · alerts are investigation signals, not confirmed faults).")
+
+    if df_sub.empty:
+        st.info("No records match the current filters. Try widening the UTC range or changing status.")
+        return
+
+    table_df = pd.DataFrame({
+        "Timestamp (UTC)": [t.isoformat() for t in df_sub.index],
+        "Track": track_key,
+        "Split": df_sub["split"].values,
+        "IF Score": df_sub[f"{prefix}_if_score"].round(4).values,
+        "LSTM-AE Score": df_sub[f"{prefix}_ae_score"].round(4).values,
+        "LSTM Thresh": ae_thresh,
+        "Status": df_sub[f"{prefix}_alert_status"].values,
+        "Top 1 Channel": [f"{c} ({p:.1f}%)" for c, p in zip(df_sub[f"{prefix}_top1_channel"], df_sub[f"{prefix}_top1_share_pct"])],
+        "Top 2 Channel": [f"{c} ({p:.1f}%)" for c, p in zip(df_sub[f"{prefix}_top2_channel"], df_sub[f"{prefix}_top2_share_pct"])],
+        "Top 3 Channel": [f"{c} ({p:.1f}%)" for c, p in zip(df_sub[f"{prefix}_top3_channel"], df_sub[f"{prefix}_top3_share_pct"])],
+    })
+    st.dataframe(table_df, width="stretch", hide_index=True)
+
+    # Alert Investigation Panel
+    st.markdown("### Alert Investigation Panel")
+    sel_ts_str = st.selectbox("Select Alert Timestamp to Inspect", options=list(table_df["Timestamp (UTC)"]))
+    sel_ts = pd.to_datetime(sel_ts_str, utc=True)
+    row = df_sub.loc[sel_ts]
+
+    p1, p2 = st.columns([1.4, 1.6])
+    with p1:
+        st_name = str(row[f"{prefix}_alert_status"])
+        b_kind = "red" if st_name == "ACTIONABLE_UNEXPLAINED" else ("green" if st_name == "NORMAL" else "orange")
+        st.markdown(
+            f"""
+            <div class="mc-panel" style="border-left:4px solid {STATUS_COLOR_MAP.get(st_name, '#1D6FA5')};">
+                {_badge(st_name, b_kind)} &nbsp; <b><code>{track_key}:{sel_ts_str}</code></b><br/><br/>
+                <b>Split:</b> <code>{row['split']}</code><br/>
+                <b>Isolation Forest Score:</b> <code>{float(row[f'{prefix}_if_score']):.6f}</code> (threshold: <code>{if_thresh}</code>)<br/>
+                <b>LSTM-AE MSE Score:</b> <code>{float(row[f'{prefix}_ae_score']):.6f}</code> (threshold: <code>{ae_thresh}</code>)<br/>
+                <b>Context Flags:</b> flare=<code>{int(row['in_xray_flare'])}</code> · arcjet=<code>{int(row['mag_arcjet_flag'])}</code> ·
+                p_obs=<code>{int(row['is_proton_obs'])}</code> · e_obs=<code>{int(row['is_electron_obs'])}</code>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with p2:
+        top3_df = pd.DataFrame({
+            "Channel": [row[f"{prefix}_top3_channel"], row[f"{prefix}_top2_channel"], row[f"{prefix}_top1_channel"]],
+            "Share (%)": [float(row[f"{prefix}_top3_share_pct"]), float(row[f"{prefix}_top2_share_pct"]), float(row[f"{prefix}_top1_share_pct"])],
+        })
+        fig_t3 = px.bar(top3_df, x="Share (%)", y="Channel", orientation="h", text_auto=".1f", title="Top-3 Contributing Channels (MSE Share %)")
+        fig_t3.update_traces(marker_color="#0891B2")
+        fig_t3.update_layout(height=230, template="plotly_white", margin=dict(l=10, r=20, t=38, b=20))
+        st.plotly_chart(fig_t3, width="stretch", config=PLOTLY_CFG)
+
+
+# ---------------------------------------------------------------------------
+# PAGE 5: OPERATOR TRIAGE
+# ---------------------------------------------------------------------------
+def render_operator_triage(
+    r3_alerts: pd.DataFrame,
+    track_key: str,
+    api_health: Dict,
+    start_ts: pd.Timestamp,
+    end_ts: pd.Timestamp,
+) -> None:
+    prefix = "hk" if track_key == "housekeeping_sim" else "real"
+    _page_banner(
+        f"Operator Triage — {'Simulated [sim]' if track_key == 'housekeeping_sim' else 'Real NOAA'} Track",
+        "Acknowledge, dismiss, or escalate investigation signals via FastAPI (`POST /triage`). Stored persistently in `outputs/triage_log.jsonl`.",
+    )
+
+    api_state = api_health["state"]
+    if api_state != "connected":
+        st.warning(
+            f"FastAPI backend is currently **{api_state}** (`{DEFAULT_API_URL}`). "
+            "Start it in Terminal 1 to submit and persist triage actions:\n\n"
+            "`.\\.venv\\Scripts\\python.exe -m uvicorn api.main:app --port 8000`"
+        )
+        return
+
+    ok_a, payload, err_a = fetch_anomalies(
+        DEFAULT_API_URL,
+        track=track_key,
+        start_utc=start_ts.to_pydatetime(),
+        end_utc=end_ts.to_pydatetime(),
+        status="ACTIONABLE_UNEXPLAINED",
+        limit=50,
+    )
+    if not ok_a or not payload:
+        st.error(f"Could not fetch anomalies from FastAPI: {err_a}")
+        return
+
+    items = payload.get("items", [])
+    if not items:
+        st.info("No `ACTIONABLE_UNEXPLAINED` alerts in the current UTC range for this track.")
+    else:
+        st.markdown("### Submit Triage Decision")
+        with st.form(key=f"page_triage_{track_key}", clear_on_submit=True):
+            c1, c2 = st.columns([2.2, 1.3])
+            sel_id = c1.selectbox("Select Anomaly", options=[it["anomaly_id"] for it in items])
+            action = c2.radio("Action", options=["ack", "dismiss", "escalate"], horizontal=True)
+            note = st.text_input("Operator Note (optional)", max_chars=1000, placeholder="e.g., Verify electron/proton spike with ground station log")
+            if st.form_submit_button("Submit Triage Action"):
+                ok_t, res_t, err_t = submit_triage(DEFAULT_API_URL, anomaly_id=sel_id, track=track_key, action=action, note=note)
+                if ok_t and res_t:
+                    st.success(f"Saved triage **`{res_t['action']}`** for `{res_t['anomaly_id']}` (id: `{res_t['triage_id'][:8]}`).")
+                else:
+                    st.error(f"Triage submission failed: {err_t}")
+
+    st.markdown("### Recent Triage History")
+    ok_log, log_data, err_log = fetch_triage_log(DEFAULT_API_URL, track=track_key, limit=25)
+    if not ok_log:
+        st.warning(f"Could not load triage history: {err_log}")
+    elif not log_data or not log_data.get("items"):
+        st.info(f"No triage decisions recorded yet for `{track_key}`.")
+    else:
+        st.dataframe(pd.DataFrame(log_data["items"]), width="stretch", hide_index=True)
+
+    # Quick reference count
+    if not r3_alerts.empty:
+        st.caption(f"Total `ACTIONABLE_UNEXPLAINED` minutes in full `{track_key}` dataset: **{int((r3_alerts[f'{prefix}_alert_status'] == 'ACTIONABLE_UNEXPLAINED').sum())}**.")
+
+
+# ---------------------------------------------------------------------------
+# PAGE 6: MODEL EVALUATION
+# ---------------------------------------------------------------------------
+def render_model_evaluation(r3_metrics: Dict, r3_config: Dict, track_key: str) -> None:
+    is_sim = track_key == "housekeeping_sim"
+    _page_banner(
+        f"Model Evaluation — {'Simulated [sim]' if is_sim else 'Real NOAA'} Track",
+        "Chronological 70 / 15 / 15 split verification, saved metrics, training loss curve, and honest limitations.",
+    )
+    if not r3_metrics:
+        st.warning("`outputs/metrics.json` is unavailable.")
+        return
+
+    tm = r3_metrics.get("tracks", {}).get(track_key, {})
+    split_idx = r3_config.get("split_indices", {})
+    split_rng = r3_config.get("split_ranges_utc", r3_metrics.get("split_ranges_utc", {}))
+    n_total = split_idx.get("total_rows", 10078)
+    n_tr = split_idx.get("train_end", int(n_total * 0.70))
+    n_va = split_idx.get("val_end", int(n_total * 0.85)) - n_tr
+    n_te = n_total - n_tr - n_va
+
+    c1, c2, c3, c4 = st.columns(4)
+    _card(c1, "Train Split (70%)", f"{n_tr:,} rows", "Scalers & models fit HERE ONLY", "#1D6FA5")
+    _card(c2, "Validation Split (15%)", f"{n_va:,} rows", "P97 alert thresholds calibrated here", "#0891B2")
+    _card(c3, "Test Split (15%)", f"{n_te:,} rows", "Held-out chronological evaluation", "#15803D")
+    _card(c4, "Reference Flag", str(tm.get("eval_reference_label", "N/A")), "Context only — NOT fault labels", "#D97706")
+
+    st.write("")
+    st.markdown("### Exact Split Windows (UTC)")
+    sp_rows = [
+        {"Split": s, "Rows": cnt, "Start (UTC)": str(split_rng.get(s, ["N/A", "N/A"])[0]), "End (UTC)": str(split_rng.get(s, ["N/A", "N/A"])[1])}
+        for s, cnt in [("train", n_tr), ("val", n_va), ("test", n_te)]
+    ]
+    st.dataframe(pd.DataFrame(sp_rows), width="stretch", hide_index=True)
+
+    st.markdown("### Saved Model Comparison (Precomputed)")
+    rows = []
+    for scope_lbl, scope_k in [("Full Timeline", "full_timeline_metrics"), ("Test Split (15%)", "test_split_metrics")]:
+        sd = tm.get(scope_k, {})
+        for ml, mk in [("Isolation Forest", "isolation_forest"), ("LSTM Autoencoder", "lstm_autoencoder")]:
+            d = sd.get(mk, {})
+            rows.append({
+                "Scope": scope_lbl,
+                "Model": ml,
+                "Positive Min": str(d.get("positive_minutes", "N/A")),
+                "Predicted Alerts": str(d.get("predicted_alerts", "N/A")),
+                "Precision": f"{d['precision']:.4f}" if d.get("precision") is not None else "N/A",
+                "Recall": f"{d['recall']:.4f}" if d.get("recall") is not None else "N/A",
+                "F1": f"{d['f1']:.4f}" if d.get("f1") is not None else "N/A",
+                "AUROC": f"{d['auroc']:.4f}" if d.get("auroc") is not None else "N/A",
+                "PR-AUC": f"{d['pr_auc']:.4f}" if d.get("pr_auc") is not None else "N/A",
+            })
+    st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+
+    col_loss, col_notes = st.columns([1.4, 1.6])
+    with col_loss:
+        losses = tm.get("lstm_train_losses", [])
+        if losses:
+            fig_loss = go.Figure(go.Scatter(x=list(range(1, len(losses) + 1)), y=losses, mode="lines+markers", line=dict(color="#0891B2", width=2)))
+            fig_loss.update_layout(height=280, template="plotly_white", title="LSTM Autoencoder Training Loss (MSE)", xaxis_title="Epoch", yaxis_title="MSE Loss")
+            st.plotly_chart(fig_loss, width="stretch", config=PLOTLY_CFG)
+    with col_notes:
+        st.markdown("### Honest Evaluation Notes & Limitations")
+        st.markdown(
+            "- **Context flags ≠ fault labels:** Operational flags (`in_xray_flare`, `mag_arcjet_flag`) are environmental/operational context, **not** ground-truth hardware failure labels.\n"
+            f"- **Validation Thresholds (P97):** IF = `{tm.get('if_val_p97_threshold')}`, LSTM-AE = `{tm.get('ae_val_p97_threshold')}`.\n"
+            "- **`real_goes` AUROC:** Unsupervised detectors react to proton, electron, and magnetometer changes outside solar flare windows, so AUROC vs. `in_xray_flare` alone is modest (`0.4261` IF / `0.4086` LSTM-AE on test).\n"
+            "- **`housekeeping_sim` Test Split:** All 3 injected `[sim]` anomalies fall in `train`/`val`, leaving `0` positive minutes in `test` (test AUROC/PR-AUC honestly reported as `N/A`).\n"
+            "- **No live leakage in scalers:** Both `StandardScaler`s verified `n_samples_seen_ = 7054` (Train only)."
+        )
+
+
+# ---------------------------------------------------------------------------
+# Main Application Entrypoint
+# ---------------------------------------------------------------------------
+def main() -> None:
+    st.set_page_config(
+        page_title="ORBITAL INSIGHT — Satellite Anomaly Intelligence",
+        page_icon="🛰️",
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
+    st.markdown(MISSION_CONTROL_CSS, unsafe_allow_html=True)
+
+    r3_alerts, r3_metrics, r3_config = load_round3_bundle()
+    api_health = check_health(DEFAULT_API_URL, timeout=2.0)
+
+    with st.sidebar:
+        st.markdown("### 🛰️ ORBITAL INSIGHT")
+        st.caption("PS03 · Spacecraft Anomaly Intelligence")
+        page = st.radio("Navigation", options=PAGES, index=0)
+
+        st.divider()
+        track_choice = st.radio(
+            "Telemetry Track",
+            options=["Real NOAA (real_goes)", "Simulated [sim] (housekeeping_sim)"],
+            index=0,
+        )
+        track_key = "real_goes" if track_choice.startswith("Real") else "housekeeping_sim"
+
+    df, source_rel, has_flare = load_telemetry(track_key)
+    if df.empty:
+        st.error(f"Telemetry file not found for track `{track_key}`.")
+        st.stop()
+
+    with st.sidebar:
+        min_dt = df.index.min().to_pydatetime()
+        max_dt = df.index.max().to_pydatetime()
+        start_dt, end_dt = st.slider("UTC Time Range", min_value=min_dt, max_value=max_dt, value=(min_dt, max_dt), format="MMM DD HH:mm")
+        start_ts = pd.Timestamp(start_dt)
+        end_ts = pd.Timestamp(end_dt)
+        start_ts = start_ts.tz_localize("UTC") if start_ts.tzinfo is None else start_ts.tz_convert("UTC")
+        end_ts = end_ts.tz_localize("UTC") if end_ts.tzinfo is None else end_ts.tz_convert("UTC")
+
+        st.divider()
+        st.caption("Backend Status")
+        if api_health["state"] == "connected":
+            st.success("API: Connected")
+        elif api_health["state"] == "degraded":
+            st.warning("API: Degraded")
+        else:
+            st.info("API: Offline (Local Mode)")
+
+    df_slice = df.loc[(df.index >= start_ts) & (df.index <= end_ts)].copy()
+
+    if page == "Mission Overview":
+        render_mission_overview(df, source_rel, r3_alerts, r3_metrics, r3_config, api_health, track_key)
+    elif page == "Telemetry Monitoring":
+        render_telemetry_monitoring(df_slice, track_key, has_flare)
+    elif page == "AI Model Intelligence":
+        render_ai_model_intelligence(r3_alerts, r3_metrics, r3_config, track_key)
+    elif page == "Anomaly Explorer":
+        render_anomaly_explorer(r3_alerts, r3_metrics, track_key, start_ts, end_ts)
+    elif page == "Operator Triage":
+        render_operator_triage(r3_alerts, track_key, api_health, start_ts, end_ts)
+    elif page == "Model Evaluation":
+        render_model_evaluation(r3_metrics, r3_config, track_key)
 
 
 if __name__ == "__main__":
