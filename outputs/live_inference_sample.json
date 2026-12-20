@@ -1,0 +1,40 @@
+{
+  "real_goes": [
+    {
+      "track": "real_goes",
+      "is_simulated": false,
+      "timestamp_utc": "2026-12-15T21:20:00+00:00",
+      "window_start_utc": "2026-12-15T20:51:00+00:00",
+      "window_end_utc": "2026-12-15T21:20:00+00:00",
+      "window_shape": [
+        1,
+        30,
+        10
+      ],
+      "lstm_ae_mse": 6.455431,
+      "lstm_val_p97_threshold": 1.321759,
+      "lstm_delta": 5.133672,
+      "iforest_score": 0.559337,
+      "iforest_val_p97_threshold": 0.530048,
+      "iforest_flag": 1,
+      "verdict": "ANOMALY DETECTED",
+      "top3_contributing_channels": [
+        {
+          "channel": "log10_electron_flux_ge2_mev",
+          "mse": 39.38178,
+          "share_pct": 61.01
+        },
+        {
+          "channel": "log10_proton_flux_ge100_mev",
+          "mse": 12.46987,
+          "share_pct": 19.32
+        },
+        {
+          "channel": "log10_proton_flux_ge10_mev",
+          "mse": 11.1005,
+          "share_pct": 17.2
+        }
+      ]
+    }
+  ]
+}

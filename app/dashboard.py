@@ -469,6 +469,110 @@ def classify_lstm_record(score: object, threshold: object) -> Tuple[str, Optiona
     return "NORMAL", diff
 
 
+def build_recommendation(
+    verdict: str,
+    alert_status: str,
+    top1_channel: str,
+    is_sim: bool,
+) -> Tuple[str, List[str]]:
+    """Return (priority_label, concrete operator recommendations) grounded in actual signal & status."""
+    ch = (top1_channel or "").lower()
+    if verdict == "UNKNOWN":
+        return "DATA CHECK REQUIRED", [
+            "Verify telemetry downlink integrity and ensure track-specific LSTM threshold is loaded.",
+            "Do not treat missing/NaN readings as nominal spacecraft health.",
+        ]
+    if verdict == "NORMAL":
+        return "NOMINAL — CONTINUE MONITORING", [
+            "Maintain standard telemetry polling cadence and automated threshold watches.",
+            "Keep Energy Conservation Mode in standby unless scheduled eclipse or maneuver approaches.",
+        ]
+    if alert_status == "CONTEXT_FLARE":
+        return "MEDIUM — EXTERNAL SOLAR FLARE CONTEXT", [
+            "Cross-check NOAA solar flare catalog window before escalating as a hardware fault.",
+            "Temporarily protect sensitive optical/X-ray payload sensors and monitor RF fade.",
+        ]
+    if alert_status == "CONTEXT_ARCJET":
+        return "LOW–MEDIUM — ARCJET THRUSTER CONTEXT", [
+            "Correlate magnetometer/power transient with scheduled station-keeping arcjet firing log.",
+            "Suppress duplicate alerts during the active burn window; verify nominal settle afterward.",
+        ]
+    if alert_status == "CONTEXT_INTERPOLATED_CADENCE":
+        return "LOW — 5-MIN INTERPOLATION GAP", [
+            "Wait for the next native 5-minute observation (`is_proton_obs=1` or `is_electron_obs=1`) before escalating.",
+            "Review adjacent raw timestamps to rule out real radiation-belt onset.",
+        ]
+
+    # ACTIONABLE_UNEXPLAINED — channel-specific guidance
+    tips = [
+        f"Investigate `{top1_channel}` alongside Top-2/Top-3 channels on the Telemetry Monitoring page.",
+        "Log an operator triage decision (`escalate` or `ack`) on the Operator Triage page for traceability.",
+    ]
+    if "electron" in ch or "proton" in ch:
+        tips.append("Elevated energetic particle flux: review spacecraft charging protection and consider deferring sensitive payload resets.")
+    elif "mag_" in ch:
+        tips.append("Geomagnetic/field deviation: verify attitude telemetry and check for unscheduled thruster or magnetorquer activity.")
+    elif "gyro" in ch or "reaction_wheel" in ch:
+        tips.append("Attitude-control signature [sim]: inspect momentum-wheel balance and schedule a safe momentum dump check.")
+    elif "battery" in ch or "bus_voltage" in ch or "solar_array" in ch:
+        tips.append("Power-rail signature [sim]: inspect charge/discharge current balance and reduce non-essential payload load.")
+    elif "temp" in ch:
+        tips.append("Thermal signature [sim]: verify radiator/heater duty cycle and monitor OBC/payload thermal headroom.")
+    elif "rf_" in ch:
+        tips.append("Link-margin signature [sim]: check pointing alignment and ground-station SNR logs.")
+
+    label = "HIGH — ACTIONABLE [SIM] INVESTIGATION" if is_sim else "HIGH — ACTIONABLE INVESTIGATION"
+    return label, tips
+
+
+def build_energy_conservation_plan(
+    verdict: str,
+    alert_status: str,
+    top1_channel: str,
+    is_eclipse: int,
+    is_sim: bool,
+) -> Tuple[str, str, List[Tuple[str, int]]]:
+    """
+    Return (mode_label, badge_kind, [(action, estimated_power_saving_pct), ...]).
+    Clearly labeled as estimated planning guidance — NOT measured flight telemetry.
+    """
+    ch = (top1_channel or "").lower()
+    high_stress = (
+        verdict == "ANOMALY DETECTED"
+        and alert_status in ("ACTIONABLE_UNEXPLAINED", "CONTEXT_FLARE")
+    ) or is_eclipse == 1 or any(k in ch for k in ("battery", "bus_voltage", "solar_array", "temp"))
+
+    if high_stress:
+        return (
+            "RECOMMENDED — POWER-SAVING MODE",
+            "orange",
+            [
+                ("Duty-cycle non-essential science payloads", 22),
+                ("Defer high-power RF downlink bursts until post-event", 14),
+                ("Throttle OBC background diagnostics & logging rate", 8),
+                ("Tighten thermal heater hysteresis band (maintain safe margin)", 6),
+            ],
+        )
+    if verdict == "UNKNOWN":
+        return (
+            "STANDBY — VERIFY POWER TELEMETRY FIRST",
+            "grey",
+            [
+                ("Hold non-critical power mode changes until valid data resumes", 0),
+                ("Confirm solar-array & battery bus telemetry on next downlink", 0),
+            ],
+        )
+    return (
+        "NOMINAL — STANDARD ORBITAL BUDGET",
+        "green",
+        [
+            ("Pre-stage battery charge taper before next eclipse window", 5),
+            ("Schedule heavy downlink/housekeeping tasks during peak sunlit arc", 7),
+            ("Keep adaptive payload sleep rules armed for flare alerts", 4),
+        ],
+    )
+
+
 def render_anomaly_detector(
     r3_alerts: pd.DataFrame,
     r3_metrics: Dict,
@@ -497,7 +601,7 @@ def render_anomaly_detector(
         )
         return
 
-    c_tr, c_filt, c_ts = st.columns([1.4, 1.3, 2.0])
+    c_tr, c_filt, c_ts, c_sim = st.columns([1.35, 1.25, 1.85, 0.95])
     track_opts = ["real_goes", "housekeeping_sim"]
     default_idx = 1 if default_track_key == "housekeeping_sim" else 0
     det_track = c_tr.selectbox(
@@ -543,10 +647,20 @@ def render_anomaly_detector(
 
     # Cap dropdown options for snappy rendering while keeping highest/representative records
     ts_options = [t.isoformat() for t in pool.index[:250]]
+    sel_key = f"det_ts_select_{det_track}_{rec_filter}"
+    if sel_key not in st.session_state or st.session_state[sel_key] not in ts_options:
+        st.session_state[sel_key] = ts_options[0]
+
+    with c_sim:
+        st.write("")
+        if st.button("Detect Anomaly", key=f"det_sim_btn_{det_track}_{rec_filter}", help="Cycle to the next real saved record and display its anomaly verdict (no fabricated data)."):
+            cur_i = ts_options.index(st.session_state[sel_key]) if st.session_state[sel_key] in ts_options else -1
+            st.session_state[sel_key] = ts_options[(cur_i + 1) % len(ts_options)]
+
     sel_ts_str = c_ts.selectbox(
         f"Telemetry Timestamp (UTC) — {len(pool):,} matching",
         options=ts_options,
-        key=f"det_ts_select_{det_track}_{rec_filter}",
+        key=sel_key,
     )
     sel_ts = pd.to_datetime(sel_ts_str, utc=True)
     row = r3_alerts.loc[sel_ts]
@@ -630,7 +744,326 @@ def render_anomaly_detector(
         fig_d.update_layout(height=210, template="plotly_white", margin=dict(l=10, r=20, t=36, b=18))
         st.plotly_chart(fig_d, width="stretch", config=PLOTLY_CFG)
 
+    # Recommendations + Energy Conservation Advisory
+    top1_ch = str(row.get(f"{prefix}_top1_channel", ""))
+    is_ecl = int(row.get("is_eclipse", 0))
+    rec_title, rec_items = build_recommendation(verdict, alert_status, top1_ch, is_sim)
+    ec_title, ec_badge, ec_actions = build_energy_conservation_plan(verdict, alert_status, top1_ch, is_ecl, is_sim)
+    total_est_save = sum(pct for _, pct in ec_actions)
+
+    r_col, e_col = st.columns(2)
+    with r_col:
+        rec_bullets = "".join(f"<li>{item}</li>" for item in rec_items)
+        st.markdown(
+            f"""
+            <div class="mc-panel" style="border-left:4px solid {'#DC2626' if verdict == 'ANOMALY DETECTED' else '#15803D'};">
+                <div class="mc-card-label">Operator Recommendation</div>
+                <div style="font-weight:700; font-size:0.9rem; color:#0F2744; margin-bottom:6px;">{rec_title}</div>
+                <ul style="margin:0; padding-left:18px; font-size:0.83rem; color:#334155; line-height:1.45;">
+                    {rec_bullets}
+                </ul>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with e_col:
+        ec_bullets = "".join(
+            f"<li>{act}" + (f" <b>(~{pct}% est.)</b>" if pct > 0 else "") + "</li>"
+            for act, pct in ec_actions
+        )
+        st.markdown(
+            f"""
+            <div class="mc-panel" style="border-left:4px solid #0891B2;">
+                <div class="mc-card-label">Energy Conservation Mode &nbsp; {_badge(ec_title, ec_badge)}</div>
+                <div style="font-size:0.78rem; color:#475569; margin:4px 0 6px 0;">
+                    Eclipse state: <b>{'ECLIPSE' if is_ecl == 1 else 'SUNLIT'}</b> ·
+                    Estimated planning savings: <b>~{total_est_save}%</b>
+                    <i>(illustrative advisory, not measured flight telemetry)</i>
+                </div>
+                <ul style="margin:0; padding-left:18px; font-size:0.83rem; color:#334155; line-height:1.45;">
+                    {ec_bullets}
+                </ul>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    # Integrated SMART ANOMALY INVESTIGATION panel synced to selected alert
+    render_smart_investigation(
+        r3_alerts=r3_alerts,
+        det_track=det_track,
+        sel_ts=sel_ts,
+        row=row,
+        ae_score=ae_score,
+        if_score=if_score,
+        lstm_thresh=lstm_thresh,
+        verdict=verdict,
+        diff=diff,
+        alert_status=alert_status,
+        seq_len=int(r3_metrics.get("seq_len", 30)),
+    )
+
     st.divider()
+
+
+def compute_normalized_mse_contributions(row: pd.Series, prefix: str) -> pd.DataFrame:
+    """
+    Compute exact normalized per-channel reconstruction error shares from saved
+    `mse_<prefix>__*` columns in outputs/round3_alerts.parquet.
+    """
+    mse_prefix = f"mse_{prefix}__"
+    entries: List[Dict] = []
+    for col in row.index:
+        if str(col).startswith(mse_prefix):
+            val = pd.to_numeric(row[col], errors="coerce")
+            if pd.notna(val) and np.isfinite(float(val)) and float(val) >= 0.0:
+                ch_name = str(col)[len(mse_prefix) :]
+                entries.append({"channel": ch_name, "mse": float(val)})
+    if not entries:
+        return pd.DataFrame(columns=["channel", "mse", "share_pct"])
+    out = pd.DataFrame(entries)
+    total = float(out["mse"].sum())
+    out["share_pct"] = (out["mse"] / total * 100.0) if total > 0 else 0.0
+    return out.sort_values("mse", ascending=False).reset_index(drop=True)
+
+
+def render_smart_investigation(
+    r3_alerts: pd.DataFrame,
+    det_track: str,
+    sel_ts: pd.Timestamp,
+    row: pd.Series,
+    ae_score: object,
+    if_score: object,
+    lstm_thresh: object,
+    verdict: str,
+    diff: Optional[float],
+    alert_status: str,
+    seq_len: int = 30,
+) -> None:
+    """
+    SMART ANOMALY INVESTIGATION:
+    Explains WHY the selected telemetry window was flagged using actual saved
+    per-channel reconstruction MSE errors and surrounding real telemetry data.
+    """
+    is_sim = det_track == "housekeeping_sim"
+    prefix = "hk" if is_sim else "real"
+
+    st.markdown(
+        """
+        <div class="mc-detector-box" style="border-left:5px solid #0891B2;">
+            <div style="font-size:1.08rem; font-weight:800; color:#0F2744; letter-spacing:0.02em;">
+                SMART ANOMALY INVESTIGATION
+            </div>
+            <div style="font-size:0.83rem; color:#475569; margin-top:2px;">
+                Root-channel attribution &amp; surrounding telemetry context synced to the selected Anomaly Detector record.
+                Model evidence is kept strictly separate from operational context — no hardware fault is asserted.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    contrib_df = compute_normalized_mse_contributions(row, prefix)
+    top3_df = contrib_df.head(3).copy()
+
+    # Row 1: Summary Metadata Strip + Top-3 Normalized Attribution Chart
+    inv_left, inv_right = st.columns([1.25, 1.75])
+    with inv_left:
+        st.markdown("**Alert &amp; Model Evidence**")
+        ae_txt = f"{float(ae_score):.6f}" if pd.notna(ae_score) and np.isfinite(float(ae_score)) else "UNKNOWN"
+        if_txt = f"{float(if_score):.6f}" if pd.notna(if_score) and np.isfinite(float(if_score)) else "UNKNOWN"
+        th_txt = f"{float(lstm_thresh):.6f}" if lstm_thresh is not None and np.isfinite(float(lstm_thresh)) else "UNKNOWN"
+        st_kind = "red" if alert_status == "ACTIONABLE_UNEXPLAINED" else ("green" if alert_status == "NORMAL" else "orange")
+        st.markdown(
+            f"""
+            <div class="mc-panel">
+                <b>Alert Timestamp (UTC):</b> <code>{sel_ts.isoformat()}</code><br/>
+                <b>Telemetry Track:</b> <code>{det_track}</code> ({'SIMULATED [sim]' if is_sim else 'REAL NOAA GOES'})<br/>
+                <b>LSTM Reconstruction Error:</b> <code>{ae_txt}</code><br/>
+                <b>Applicable Threshold (Val P97):</b> <code>{th_txt}</code><br/>
+                <b>Isolation Forest Score (sep.):</b> <code>{if_txt}</code><br/>
+                <b>Alert Status:</b> {_badge(alert_status, st_kind)}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        # Normalized top-3 evidence table
+        if not top3_df.empty:
+            st.markdown("**Top-3 Channel Contributions (Normalized MSE)**")
+            tbl = pd.DataFrame({
+                "Channel": top3_df["channel"],
+                "MSE": top3_df["mse"].map(lambda x: f"{x:.5f}"),
+                "Share (%)": top3_df["share_pct"].map(lambda x: f"{x:.2f}%"),
+            })
+            st.dataframe(tbl, width="stretch", hide_index=True)
+
+    with inv_right:
+        if top3_df.empty:
+            st.warning("Per-channel MSE columns are unavailable for this record.")
+        else:
+            plot_top3 = top3_df.iloc[::-1].copy()
+            fig_attr = px.bar(
+                plot_top3,
+                x="share_pct",
+                y="channel",
+                orientation="h",
+                text=plot_top3["share_pct"].map(lambda v: f"{v:.2f}%"),
+                title=f"Top-3 Contributing Channels — Normalized Share of Total MSE (N={len(contrib_df)} channels)",
+            )
+            fig_attr.update_traces(
+                marker_color="#DC2626" if verdict == "ANOMALY DETECTED" else "#1D6FA5",
+                textposition="outside",
+            )
+            fig_attr.update_layout(
+                height=280,
+                template="plotly_white",
+                xaxis_title="Share of Total Reconstruction MSE (%)",
+                yaxis_title="",
+                xaxis=dict(range=[0, max(100.0, float(plot_top3["share_pct"].max()) * 1.2)]),
+                margin=dict(l=10, r=40, t=40, b=30),
+            )
+            st.plotly_chart(fig_attr, width="stretch", config=PLOTLY_CFG)
+
+    # Row 2: Surrounding Telemetry Investigation Chart (±120 min + 30-min LSTM window)
+    track_df, _src_rel, _has_fl = load_telemetry(det_track)
+    if not track_df.empty and not contrib_df.empty:
+        raw_candidates = []
+        for ch in contrib_df["channel"].tolist():
+            base = ch[len("log10_") :] if ch.startswith("log10_") else ch
+            if base in track_df.columns:
+                raw_candidates.append(base)
+        if raw_candidates:
+            c_sel, c_win = st.columns([2.2, 1.0])
+            inv_ch = c_sel.selectbox(
+                "Inspect Channel Time Series Around Selected Timestamp",
+                options=raw_candidates,
+                index=0,
+                format_func=format_channel,
+                key=f"smart_inv_ch_{det_track}_{sel_ts.isoformat()}",
+            )
+            half_win_min = int(
+                c_win.selectbox(
+                    "Context Window (± min)",
+                    options=[60, 120, 240, 360],
+                    index=1,
+                    key=f"smart_inv_win_{det_track}",
+                )
+            )
+
+            t_start = sel_ts - pd.Timedelta(minutes=half_win_min)
+            t_end = sel_ts + pd.Timedelta(minutes=half_win_min)
+            seq_start = sel_ts - pd.Timedelta(minutes=seq_len - 1)
+            win_df = track_df.loc[(track_df.index >= t_start) & (track_df.index <= t_end)]
+
+            if not win_df.empty:
+                y_vals = pd.to_numeric(win_df[inv_ch], errors="coerce")
+                fig_win = go.Figure()
+                fig_win.add_trace(
+                    go.Scatter(
+                        x=win_df.index,
+                        y=y_vals,
+                        mode="lines",
+                        name=format_channel(inv_ch),
+                        line=dict(color="#1D6FA5", width=1.8),
+                        hovertemplate="%{x|%Y-%m-%d %H:%M UTC}<br>%{y:.4g}<extra></extra>",
+                    )
+                )
+                # Highlight selected point
+                if sel_ts in win_df.index:
+                    pt_val = pd.to_numeric(win_df.loc[sel_ts, inv_ch], errors="coerce")
+                    if pd.notna(pt_val):
+                        fig_win.add_trace(
+                            go.Scatter(
+                                x=[sel_ts],
+                                y=[float(pt_val)],
+                                mode="markers",
+                                name="Selected Timestamp",
+                                marker=dict(
+                                    size=11,
+                                    color="#DC2626" if verdict == "ANOMALY DETECTED" else "#15803D",
+                                    line=dict(width=1.5, color="#FFFFFF"),
+                                ),
+                                hovertemplate="Selected<br>%{x|%Y-%m-%d %H:%M UTC}<br>%{y:.4g}<extra></extra>",
+                            )
+                        )
+                # Shaded 30-min LSTM lookback window [t-29..t]
+                fig_win.add_shape(
+                    type="rect",
+                    xref="x",
+                    yref="paper",
+                    x0=seq_start,
+                    x1=sel_ts,
+                    y0=0,
+                    y1=1,
+                    fillcolor="rgba(220,38,38,0.14)" if verdict == "ANOMALY DETECTED" else "rgba(21,128,61,0.12)",
+                    line=dict(width=1, dash="dot", color="#DC2626" if verdict == "ANOMALY DETECTED" else "#15803D"),
+                    layer="below",
+                )
+                fig_win.add_vline(x=sel_ts, line_width=1.5, line_dash="dash", line_color="#DC2626" if verdict == "ANOMALY DETECTED" else "#15803D")
+                if inv_ch.startswith(LOG_PREFIXES) and (y_vals.dropna() > 0).all():
+                    fig_win.update_yaxes(type="log")
+                fig_win.update_layout(
+                    height=300,
+                    template="plotly_white",
+                    title=f"{format_channel(inv_ch)} — ±{half_win_min} min Around {sel_ts.strftime('%Y-%m-%d %H:%M UTC')} (Shaded = {seq_len}-min LSTM Window)",
+                    xaxis_title="UTC Timestamp",
+                    yaxis_title=format_channel(inv_ch),
+                    margin=dict(l=55, r=20, t=42, b=36),
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                )
+                st.plotly_chart(fig_win, width="stretch", config=PLOTLY_CFG)
+
+    # Row 3: Evidence-Based Investigation Summary (model evidence vs. operational context)
+    if not top3_df.empty:
+        t_names = [f"`{r['channel']}` ({r['share_pct']:.2f}%)" for _, r in top3_df.iterrows()]
+        top_sentence = ", ".join(t_names)
+    else:
+        top_sentence = "N/A (per-channel MSE unavailable)"
+
+    if verdict == "ANOMALY DETECTED" and diff is not None:
+        thresh_sentence = (
+            f"The LSTM Autoencoder reconstruction error (**`{float(ae_score):.6f}`**) exceeded the `{det_track}` "
+            f"validation P97 threshold (**`{float(lstm_thresh):.6f}`**) by **`+{diff:.6f}`**."
+        )
+    elif verdict == "NORMAL" and diff is not None:
+        thresh_sentence = (
+            f"The LSTM Autoencoder reconstruction error (**`{float(ae_score):.6f}`**) remained below/within the "
+            f"`{det_track}` validation P97 threshold (**`{float(lstm_thresh):.6f}`**, delta **`{diff:.6f}`**)."
+        )
+    else:
+        thresh_sentence = "Threshold comparison could not be completed because the score or threshold is missing/invalid."
+
+    ctx_bits = [
+        f"`in_xray_flare={int(row.get('in_xray_flare', 0))}`",
+        f"`mag_arcjet_flag={int(row.get('mag_arcjet_flag', 0))}`",
+        f"`xray_electron_contam={int(row.get('xray_electron_contam', 0))}`",
+        f"`is_proton_obs={int(row.get('is_proton_obs', 0))}`",
+        f"`is_electron_obs={int(row.get('is_electron_obs', 0))}`",
+    ]
+    if is_sim:
+        ctx_bits.append(f"`is_eclipse={int(row.get('is_eclipse', 0))}`")
+
+    st.markdown(
+        f"""
+        <div class="mc-panel" style="border-left:4px solid #1D6FA5;">
+            <div class="mc-card-label">Investigation Summary</div>
+            <p style="font-size:0.85rem; color:#0F2744; margin:4px 0;">
+                <b>Model Evidence:</b> {thresh_sentence}
+                Top contributing channels (normalized from saved per-channel MSE): {top_sentence}.
+            </p>
+            <p style="font-size:0.85rem; color:#334155; margin:4px 0;">
+                <b>Operational Context (separate from model score):</b> {' · '.join(ctx_bits)}.
+                Current triage status: <b><code>{alert_status}</code></b>.
+            </p>
+            <p style="font-size:0.78rem; color:#475569; margin:4px 0 0 0;">
+                <i>Note: Reconstruction error indicates statistical deviation from the training distribution,
+                <b>not</b> a confirmed satellite hardware failure or proven physical root cause.</i>
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 # ---------------------------------------------------------------------------
